@@ -40,7 +40,7 @@
         <plugin.source>3.2.1</plugin.source>
         <plugin.javadoc>3.3.2</plugin.javadoc>
         <plugin.gpg>3.2.7</plugin.gpg>
-        <plugin.publish>0.7.0</plugin.publish>
+        <plugin.publish>0.12.0</plugin.publish>
         <plugin.spotbugs>4.8.0</plugin.spotbugs>
         <plugin.pmd>3.21.0</plugin.pmd>
         <plugin.resources>3.3.1</plugin.resources>
@@ -52,7 +52,7 @@
         <poi.version>5.2.5</poi.version>
         <easyexcel.version>3.3.3</easyexcel.version>
         <fastexcel.version>0.18.3</fastexcel.version>
-        <jdk17.output>${project.build.directory}/classes-java17</jdk17.output>
+        <jdk25.output>${project.build.directory}/classes-java25</jdk25.output>
     </properties>
 
     <dependencies>
@@ -136,49 +136,18 @@
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-compiler-plugin</artifactId>
                 <version>${plugin.compiler}</version>
-                <executions>
-                    <execution>
-                        <id>default-compile</id>
-                        <configuration>
-                            <source>8</source>
-                            <target>8</target>
-                            <compilerArgs>
-                                <arg>-Xlint:all</arg>
-                            </compilerArgs>
-                            <annotationProcessorPaths>
-                                <path>
-                                    <groupId>org.openjdk.jmh</groupId>
-                                    <artifactId>jmh-generator-annprocess</artifactId>
-                                    <version>${jmh.version}</version>
-                                </path>
-                            </annotationProcessorPaths>
-                        </configuration>
-                    </execution>
-                </executions>
-            </plugin>
-            <plugin>
-                <groupId>org.apache.maven.plugins</groupId>
-                <artifactId>maven-jar-plugin</artifactId>
-                <version>${plugin.jar}</version>
-                <executions>
-                    <execution>
-                        <id>default-jar</id>
-                        <phase>package</phase>
-                        <goals>
-                            <goal>jar</goal>
-                        </goals>
-                    </execution>
-                    <execution>
-                        <id>jdk8-jar</id>
-                        <phase>package</phase>
-                        <goals>
-                            <goal>jar</goal>
-                        </goals>
-                        <configuration>
-                            <classifier>jdk8</classifier>
-                        </configuration>
-                    </execution>
-                </executions>
+                <configuration>
+                    <compilerArgs>
+                        <arg>-Xlint:all</arg>
+                    </compilerArgs>
+                    <annotationProcessorPaths>
+                        <path>
+                            <groupId>org.openjdk.jmh</groupId>
+                            <artifactId>jmh-generator-annprocess</artifactId>
+                            <version>${jmh.version}</version>
+                        </path>
+                    </annotationProcessorPaths>
+                </configuration>
             </plugin>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
@@ -257,10 +226,144 @@
     </build>
 
     <profiles>
+        <!-- JDK 8 编译器不支持 release 参数，直接使用 source/target -->
         <profile>
-            <id>jdk17</id>
+            <id>jdk8</id>
             <activation>
-                <jdk>[17,)</jdk>
+                <jdk>[1.8,1.9)</jdk>
+            </activation>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-compiler-plugin</artifactId>
+                        <version>${plugin.compiler}</version>
+                        <executions>
+                            <execution>
+                                <id>default-compile</id>
+                                <configuration>
+                                    <source>8</source>
+                                    <target>8</target>
+                                </configuration>
+                            </execution>
+                        </executions>
+                    </plugin>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-jar-plugin</artifactId>
+                        <version>${plugin.jar}</version>
+                        <executions>
+                            <execution>
+                                <id>default-jar</id>
+                                <phase>package</phase>
+                                <goals>
+                                    <goal>jar</goal>
+                                </goals>
+                            </execution>
+                            <execution>
+                                <id>jdk8-jar</id>
+                                <phase>package</phase>
+                                <goals>
+                                    <goal>jar</goal>
+                                </goals>
+                                <configuration>
+                                    <classifier>jdk8</classifier>
+                                </configuration>
+                            </execution>
+                        </executions>
+                    </plugin>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-source-plugin</artifactId>
+                        <version>${plugin.source}</version>
+                        <executions>
+                            <execution>
+                                <id>attach-sources</id>
+                                <goals>
+                                    <goal>jar-no-fork</goal>
+                                </goals>
+                            </execution>
+                            <execution>
+                                <id>attach-sources-jdk8</id>
+                                <goals>
+                                    <goal>jar-no-fork</goal>
+                                </goals>
+                                <configuration>
+                                    <classifier>jdk8-sources</classifier>
+                                </configuration>
+                            </execution>
+                        </executions>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+        <!-- JDK 9+ 使用 release 8，确保按 JDK 8 API 签名编译，避免 ByteBuffer 等协变返回类型不兼容 -->
+        <profile>
+            <id>jdk9plus</id>
+            <activation>
+                <jdk>[9,)</jdk>
+            </activation>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-compiler-plugin</artifactId>
+                        <version>${plugin.compiler}</version>
+                        <executions>
+                            <execution>
+                                <id>default-compile</id>
+                                <configuration>
+                                    <release>8</release>
+                                </configuration>
+                            </execution>
+                        </executions>
+                    </plugin>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-jar-plugin</artifactId>
+                        <version>${plugin.jar}</version>
+                        <executions>
+                            <execution>
+                                <id>jdk9plus-jar</id>
+                                <phase>package</phase>
+                                <goals>
+                                    <goal>jar</goal>
+                                </goals>
+                                <configuration>
+                                    <classifier>jdk9plus</classifier>
+                                </configuration>
+                            </execution>
+                        </executions>
+                    </plugin>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-source-plugin</artifactId>
+                        <version>${plugin.source}</version>
+                        <executions>
+                            <execution>
+                                <id>attach-sources</id>
+                                <goals>
+                                    <goal>jar-no-fork</goal>
+                                </goals>
+                            </execution>
+                            <execution>
+                                <id>attach-sources-jdk9plus</id>
+                                <goals>
+                                    <goal>jar-no-fork</goal>
+                                </goals>
+                                <configuration>
+                                    <classifier>jdk9-sourcesplus</classifier>
+                                </configuration>
+                            </execution>
+                        </executions>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+        <profile>
+            <id>jdk25</id>
+            <activation>
+                <jdk>[25,)</jdk>
             </activation>
             <build>
                 <plugins>
@@ -270,13 +373,13 @@
                         <version>${plugin.resources}</version>
                         <executions>
                             <execution>
-                                <id>copy-resources-jdk17</id>
+                                <id>copy-rejdk25-sources</id>
                                 <phase>compile</phase>
                                 <goals>
                                     <goal>copy-resources</goal>
                                 </goals>
                                 <configuration>
-                                    <outputDirectory>${jdk17.output}</outputDirectory>
+                                    <outputDirectory>${jdk25.output}</outputDirectory>
                                     <resources>
                                         <resource>
                                             <directory>${project.basedir}/src/main/resources</directory>
@@ -285,7 +388,7 @@
                                             </excludes>
                                         </resource>
                                         <resource>
-                                            <directory>${project.basedir}/src/main/java17</directory>
+                                            <directory>${project.basedir}/src/main/java25</directory>
                                             <includes>
                                                 <include>META-INF/**</include>
                                             </includes>
@@ -301,18 +404,18 @@
                         <version>${plugin.compiler}</version>
                         <executions>
                             <execution>
-                                <id>jdk17-compile</id>
+                                <id>jdk25-compile</id>
                                 <phase>compile</phase>
                                 <goals>
                                     <goal>compile</goal>
                                 </goals>
                                 <configuration>
-                                    <release>17</release>
+                                    <release>25</release>
                                     <compileSourceRoots>
                                         <compileSourceRoot>${project.basedir}/src/main/java</compileSourceRoot>
-                                        <compileSourceRoot>${project.basedir}/src/main/java17</compileSourceRoot>
+                                        <compileSourceRoot>${project.basedir}/src/main/java25</compileSourceRoot>
                                     </compileSourceRoots>
-                                    <outputDirectory>${jdk17.output}</outputDirectory>
+                                    <outputDirectory>${jdk25.output}</outputDirectory>
                                 </configuration>
                             </execution>
                         </executions>
@@ -323,14 +426,14 @@
                         <version>${plugin.jar}</version>
                         <executions>
                             <execution>
-                                <id>jdk17-jar</id>
+                                <id>jdk25-jar</id>
                                 <phase>package</phase>
                                 <goals>
                                     <goal>jar</goal>
                                 </goals>
                                 <configuration>
-                                    <classifier>jdk17</classifier>
-                                    <classesDirectory>${jdk17.output}</classesDirectory>
+                                    <classifier>jdk25</classifier>
+                                    <classesDirectory>${jdk25.output}</classesDirectory>
                                 </configuration>
                             </execution>
                         </executions>
@@ -345,8 +448,14 @@
                                 <goals>
                                     <goal>jar-no-fork</goal>
                                 </goals>
+                            </execution>
+                            <execution>
+                                <id>attach-sources-jdk25</id>
+                                <goals>
+                                    <goal>jar-no-fork</goal>
+                                </goals>
                                 <configuration>
-                                    <classifier>sources-jdk17</classifier>
+                                    <classifier>jdk25-sources</classifier>
                                 </configuration>
                             </execution>
                         </executions>
