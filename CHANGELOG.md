@@ -7,6 +7,20 @@
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.0.0/)，
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [Unreleased]
+
+### 变更
+
+- **构建方式改为真正的 Multi-Release JAR**：不再产出 `jdk8` / `jdk9plus` / `jdk25` 等 classifier 全量 jar，
+  改为单一 jar + `META-INF/versions/25` 覆盖层（`Multi-Release: true`）。
+  - 基础层 `src/main/java` 以 `release 8` 编译，供 JDK 8–23 使用（ByteBuffer）
+  - 覆盖层 `src/main/java25` 以 `release 25` 编译，供 JDK 25+ 使用（Foreign Memory API）
+  - 覆盖层通过同名 `AllocatorFactory` 类替换基础层实现：实测 classpath 场景下
+    `META-INF/versions/N` 内的 **资源**（如 `META-INF/services`）不被 `ServiceLoader` 读取，
+    因此选择器必须用类替换而非版本化资源
+  - `sources.jar` 同步改为 MR 布局（覆盖层源码位于 `META-INF/versions/25`）
+  - 发布构建需 JDK 25+；用 JDK 8 构建仍可用，但不含覆盖层
+
 ## [1.2.0] - 2026-11-09
 
 ### 新增

@@ -7,6 +7,21 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- **Build switched to a real Multi-Release JAR**: no more full classifier jars
+  (`jdk8` / `jdk9plus` / `jdk25`); instead a single jar plus a `META-INF/versions/25`
+  overlay (`Multi-Release: true`).
+  - Base layer `src/main/java` is compiled with `release 8` for JDK 8–23 (ByteBuffer)
+  - Overlay `src/main/java25` is compiled with `release 25` for JDK 25+ (Foreign Memory API)
+  - The overlay replaces the base `AllocatorFactory` class: in practice versioned
+    **resources** under `META-INF/versions/N` (e.g. `META-INF/services`) are not read by
+    `ServiceLoader` on the classpath, so selection must use class replacement
+  - `sources.jar` now uses the MR layout (overlay sources under `META-INF/versions/25`)
+  - Release builds require JDK 25+; JDK 8 builds still work but contain no overlay
+
 ## [1.2.0] - 2026-11-09
 
 ### Added

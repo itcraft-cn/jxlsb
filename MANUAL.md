@@ -37,6 +37,15 @@ mvn test                   # 运行测试
 ./run_benchmarks.sh        # 运行性能基准
 ```
 
+**Multi-Release JAR**
+
+产物为单个 Multi-Release JAR：基础层（`src/main/java`）以 `release 8` 编译，覆盖层
+（`src/main/java25`）以 `release 25` 编译并放入 `META-INF/versions/25`。JDK 25+ 的运行时
+自动加载覆盖层（Foreign Memory API），JDK 8–23 使用基础层（ByteBuffer）。
+
+> 覆盖层需要 `--release 25`，因此**发布构建必须使用 JDK 25+**；用 JDK 8 构建仍可成功，
+> 但产物不含 `META-INF/versions`，仅适用于本地兼容性验证。
+
 ## 4. API 用法
 
 ### 4.1 写入

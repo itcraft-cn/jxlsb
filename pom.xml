@@ -37,7 +37,6 @@
         <plugin.compiler>3.11.0</plugin.compiler>
         <plugin.jar>3.3.0</plugin.jar>
         <plugin.surefire>3.1.2</plugin.surefire>
-        <plugin.source>3.2.1</plugin.source>
         <plugin.javadoc>3.3.2</plugin.javadoc>
         <plugin.gpg>3.2.7</plugin.gpg>
         <plugin.publish>0.12.0</plugin.publish>
@@ -52,7 +51,8 @@
         <poi.version>5.2.5</poi.version>
         <easyexcel.version>3.3.3</easyexcel.version>
         <fastexcel.version>0.18.3</fastexcel.version>
-        <jdk25.output>${project.build.directory}/classes-java25</jdk25.output>
+        <!-- Multi-Release JAR 覆盖层版本号：基础层为 Java 8，此层为标准 Foreign Memory API（Java 22 正式）+ JDK 25 编译 -->
+        <mrjdk.version>25</mrjdk.version>
     </properties>
 
     <dependencies>
@@ -131,6 +131,27 @@
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-resources-plugin</artifactId>
                 <version>${plugin.resources}</version>
+                <executions>
+                    <!-- 基础层源码暂存到 target/mr-sources，用于生成 MR 布局的 sources.jar -->
+                    <execution>
+                        <id>stage-sources-base</id>
+                        <phase>process-resources</phase>
+                        <goals>
+                            <goal>copy-resources</goal>
+                        </goals>
+                        <configuration>
+                            <outputDirectory>${project.build.directory}/mr-sources</outputDirectory>
+                            <resources>
+                                <resource>
+                                    <directory>${project.basedir}/src/main/java</directory>
+                                    <includes>
+                                        <include>**/*.java</include>
+                                    </includes>
+                                </resource>
+                            </resources>
+                        </configuration>
+                    </execution>
+                </executions>
             </plugin>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
@@ -156,14 +177,21 @@
             </plugin>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
-                <artifactId>maven-source-plugin</artifactId>
-                <version>${plugin.source}</version>
+                <artifactId>maven-jar-plugin</artifactId>
+                <version>${plugin.jar}</version>
                 <executions>
+                    <!-- MR 布局的 sources.jar：META-INF/versions/N 下为覆盖层源码 -->
                     <execution>
-                        <id>attach-sources</id>
+                        <id>mr-sources-jar</id>
+                        <phase>package</phase>
                         <goals>
-                            <goal>jar-no-fork</goal>
+                            <goal>jar</goal>
                         </goals>
+                        <configuration>
+                            <classifier>sources</classifier>
+                            <classesDirectory>${project.build.directory}/mr-sources</classesDirectory>
+                            <addMavenDescriptor>false</addMavenDescriptor>
+                        </configuration>
                     </execution>
                 </executions>
             </plugin>
@@ -248,52 +276,6 @@
                             </execution>
                         </executions>
                     </plugin>
-                    <plugin>
-                        <groupId>org.apache.maven.plugins</groupId>
-                        <artifactId>maven-jar-plugin</artifactId>
-                        <version>${plugin.jar}</version>
-                        <executions>
-                            <execution>
-                                <id>default-jar</id>
-                                <phase>package</phase>
-                                <goals>
-                                    <goal>jar</goal>
-                                </goals>
-                            </execution>
-                            <execution>
-                                <id>jdk8-jar</id>
-                                <phase>package</phase>
-                                <goals>
-                                    <goal>jar</goal>
-                                </goals>
-                                <configuration>
-                                    <classifier>jdk8</classifier>
-                                </configuration>
-                            </execution>
-                        </executions>
-                    </plugin>
-                    <plugin>
-                        <groupId>org.apache.maven.plugins</groupId>
-                        <artifactId>maven-source-plugin</artifactId>
-                        <version>${plugin.source}</version>
-                        <executions>
-                            <execution>
-                                <id>attach-sources</id>
-                                <goals>
-                                    <goal>jar-no-fork</goal>
-                                </goals>
-                            </execution>
-                            <execution>
-                                <id>attach-sources-jdk8</id>
-                                <goals>
-                                    <goal>jar-no-fork</goal>
-                                </goals>
-                                <configuration>
-                                    <classifier>jdk8-sources</classifier>
-                                </configuration>
-                            </execution>
-                        </executions>
-                    </plugin>
                 </plugins>
             </build>
         </profile>
@@ -318,48 +300,14 @@
                             </execution>
                         </executions>
                     </plugin>
-                    <plugin>
-                        <groupId>org.apache.maven.plugins</groupId>
-                        <artifactId>maven-jar-plugin</artifactId>
-                        <version>${plugin.jar}</version>
-                        <executions>
-                            <execution>
-                                <id>jdk9plus-jar</id>
-                                <phase>package</phase>
-                                <goals>
-                                    <goal>jar</goal>
-                                </goals>
-                                <configuration>
-                                    <classifier>jdk9plus</classifier>
-                                </configuration>
-                            </execution>
-                        </executions>
-                    </plugin>
-                    <plugin>
-                        <groupId>org.apache.maven.plugins</groupId>
-                        <artifactId>maven-source-plugin</artifactId>
-                        <version>${plugin.source}</version>
-                        <executions>
-                            <execution>
-                                <id>attach-sources</id>
-                                <goals>
-                                    <goal>jar-no-fork</goal>
-                                </goals>
-                            </execution>
-                            <execution>
-                                <id>attach-sources-jdk9plus</id>
-                                <goals>
-                                    <goal>jar-no-fork</goal>
-                                </goals>
-                                <configuration>
-                                    <classifier>jdk9-sourcesplus</classifier>
-                                </configuration>
-                            </execution>
-                        </executions>
-                    </plugin>
                 </plugins>
             </build>
         </profile>
+        <!--
+            Multi-Release JAR 覆盖层（JDK 25+ 构建时启用）：
+            基础层 src/main/java 以 release 8 编译，覆盖层 src/main/java25 以 release 25 编译，
+            产物放入 META-INF/versions/25，仅 JDK 25+ 的 ClassLoader 会加载覆盖层。
+        -->
         <profile>
             <id>jdk25</id>
             <activation>
@@ -372,25 +320,20 @@
                         <artifactId>maven-resources-plugin</artifactId>
                         <version>${plugin.resources}</version>
                         <executions>
+                            <!-- 覆盖层源码暂存到 MR 布局，供 sources.jar 使用 -->
                             <execution>
-                                <id>copy-rejdk25-sources</id>
-                                <phase>compile</phase>
+                                <id>stage-mr-sources-25</id>
+                                <phase>process-resources</phase>
                                 <goals>
                                     <goal>copy-resources</goal>
                                 </goals>
                                 <configuration>
-                                    <outputDirectory>${jdk25.output}</outputDirectory>
+                                    <outputDirectory>${project.build.directory}/mr-sources/META-INF/versions/${mrjdk.version}</outputDirectory>
                                     <resources>
-                                        <resource>
-                                            <directory>${project.basedir}/src/main/resources</directory>
-                                            <excludes>
-                                                <exclude>META-INF/services/*</exclude>
-                                            </excludes>
-                                        </resource>
                                         <resource>
                                             <directory>${project.basedir}/src/main/java25</directory>
                                             <includes>
-                                                <include>META-INF/**</include>
+                                                <include>**/*.java</include>
                                             </includes>
                                         </resource>
                                     </resources>
@@ -403,19 +346,22 @@
                         <artifactId>maven-compiler-plugin</artifactId>
                         <version>${plugin.compiler}</version>
                         <executions>
+                            <!-- 覆盖层只编译 src/main/java25，基础类来自默认编译的 target/classes -->
                             <execution>
-                                <id>jdk25-compile</id>
-                                <phase>compile</phase>
+                                <id>mr-compile-25</id>
+                                <phase>process-classes</phase>
                                 <goals>
                                     <goal>compile</goal>
                                 </goals>
                                 <configuration>
-                                    <release>25</release>
+                                    <release>${mrjdk.version}</release>
                                     <compileSourceRoots>
-                                        <compileSourceRoot>${project.basedir}/src/main/java</compileSourceRoot>
                                         <compileSourceRoot>${project.basedir}/src/main/java25</compileSourceRoot>
                                     </compileSourceRoots>
-                                    <outputDirectory>${jdk25.output}</outputDirectory>
+                                    <outputDirectory>${project.build.outputDirectory}/META-INF/versions/${mrjdk.version}</outputDirectory>
+                                    <additionalClasspathElements>
+                                        <additionalClasspathElement>${project.build.outputDirectory}</additionalClasspathElement>
+                                    </additionalClasspathElements>
                                 </configuration>
                             </execution>
                         </executions>
@@ -424,41 +370,13 @@
                         <groupId>org.apache.maven.plugins</groupId>
                         <artifactId>maven-jar-plugin</artifactId>
                         <version>${plugin.jar}</version>
-                        <executions>
-                            <execution>
-                                <id>jdk25-jar</id>
-                                <phase>package</phase>
-                                <goals>
-                                    <goal>jar</goal>
-                                </goals>
-                                <configuration>
-                                    <classifier>jdk25</classifier>
-                                    <classesDirectory>${jdk25.output}</classesDirectory>
-                                </configuration>
-                            </execution>
-                        </executions>
-                    </plugin>
-                    <plugin>
-                        <groupId>org.apache.maven.plugins</groupId>
-                        <artifactId>maven-source-plugin</artifactId>
-                        <version>${plugin.source}</version>
-                        <executions>
-                            <execution>
-                                <id>attach-sources</id>
-                                <goals>
-                                    <goal>jar-no-fork</goal>
-                                </goals>
-                            </execution>
-                            <execution>
-                                <id>attach-sources-jdk25</id>
-                                <goals>
-                                    <goal>jar-no-fork</goal>
-                                </goals>
-                                <configuration>
-                                    <classifier>jdk25-sources</classifier>
-                                </configuration>
-                            </execution>
-                        </executions>
+                        <configuration>
+                            <archive>
+                                <manifestEntries>
+                                    <Multi-Release>true</Multi-Release>
+                                </manifestEntries>
+                            </archive>
+                        </configuration>
                     </plugin>
                 </plugins>
             </build>

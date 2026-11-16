@@ -123,6 +123,21 @@ Read /disk2/helly_data/code/markdown/self-ai-spec/lang-spec/ci.java.md
 
 ### 项目特定规范
 
+#### 构建产物：Multi-Release JAR
+
+产物为单一 MR-JAR（`META-INF/MANIFEST.MF` 含 `Multi-Release: true`）：
+
+- 基础层：`src/main/java`，`release 8`，JDK 8–23 使用（ByteBuffer + Unsafe）
+- 覆盖层：`src/main/java25`，`release 25`，编译进 `target/classes/META-INF/versions/25`，
+  JDK 25+ 自动加载（Foreign Memory API）
+- 不再产出 `jdk8` / `jdk9plus` / `jdk25` classifier jar
+- 覆盖层选择靠**同名类替换**（`AllocatorFactory`），不要依赖 `META-INF/versions/N` 下的
+  版本化资源：classpath 场景下 `ServiceLoader` 读不到版本化 `META-INF/services`
+- 发布构建必须 JDK 25+；JDK 8 构建可用但无覆盖层
+- 验证方式：`mvn clean package` 后，用 JDK 8/17/23/25/27 分别执行
+  `AllocatorFactory.createDefaultAllocator().getStrategyName()`，应分别得到
+  `ByteBuffer-Direct` / `MemorySegment-ForeignAPI`
+
 #### 包结构
 
 ```

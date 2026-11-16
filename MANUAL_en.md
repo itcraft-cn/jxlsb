@@ -37,6 +37,17 @@ mvn test                   # run tests
 ./run_benchmarks.sh        # run benchmarks
 ```
 
+**Multi-Release JAR**
+
+The artifact is a single Multi-Release JAR: the base layer (`src/main/java`) is compiled with
+`release 8`, and the overlay (`src/main/java25`) is compiled with `release 25` into
+`META-INF/versions/25`. JDK 25+ runtimes load the overlay (Foreign Memory API) automatically,
+while JDK 8–23 use the base layer (ByteBuffer).
+
+> The overlay requires `--release 25`, so **release builds must use JDK 25+**. Building with
+> JDK 8 still succeeds, but the artifact contains no `META-INF/versions` and is only suitable
+> for local compatibility checks.
+
 ## 4. API Usage
 
 ### 4.1 Writing
