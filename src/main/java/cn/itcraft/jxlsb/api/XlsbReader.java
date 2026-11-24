@@ -25,6 +25,17 @@ public final class XlsbReader implements AutoCloseable {
     
     private final XlsbContainerReader containerReader;
     private final SharedStringsTable sst;
+    private final Map<Integer, PageCursor> pageCursors = new HashMap<>();
+
+    /** 分页游标：保持 sheet 流与解析位置，顺序分页时无需从头重扫。 */
+    private static final class PageCursor {
+        private final SheetReader reader;
+        private int nextRow;
+
+        private PageCursor(SheetReader reader) {
+            this.reader = reader;
+        }
+    }
     
     private XlsbReader(Path path) throws IOException {
         this.containerReader = new XlsbContainerReader(path);
@@ -114,101 +125,31 @@ public final class XlsbReader implements AutoCloseable {
      * @return 行数据列表，每行为CellData数组。如果无数据返回空列表。
      */
     public List<CellData[]> readRows(int sheetIndex, int startRow, int batchSize) throws IOException {
-        final int fStartRow = startRow;
-        final int fEndRow = startRow + batchSize - 1;
-        final int estimatedColumns = 100;  // 预估列数，避免依赖 spans 解析
-        List<CellData[]> result = new ArrayList<>(batchSize);
-        
-        try (SheetReader reader = getSheetReader(sheetIndex)) {
-            reader.readRows(new RowHandler() {
-                private CellData[] currentRowData;
-                private int maxColInRow = -1;
-                
-                @Override
-                public void onRowStart(int rowIndex, int colCount) {
-                    if (rowIndex >= fStartRow && rowIndex <= fEndRow) {
-                        int actualColCount = Math.max(colCount, estimatedColumns);
-                        currentRowData = new CellData[actualColCount];
-                        maxColInRow = -1;
-                    } else if (rowIndex > fEndRow) {
-                        throw new SheetReader.BatchCompleteException();
-                    }
-                }
-                
-                @Override
-                public void onCellNumber(int row, int col, double value) {
-                    if (currentRowData != null) {
-                        ensureCapacity(col + 1);
-                        currentRowData[col] = CellData.number(value);
-                        maxColInRow = Math.max(maxColInRow, col);
-                    }
-                }
-                
-                @Override
-                public void onCellText(int row, int col, String value) {
-                    if (currentRowData != null) {
-                        ensureCapacity(col + 1);
-                        currentRowData[col] = CellData.text(value);
-                        maxColInRow = Math.max(maxColInRow, col);
-                    }
-                }
-                
-                @Override
-                public void onCellBoolean(int row, int col, boolean value) {
-                    if (currentRowData != null) {
-                        ensureCapacity(col + 1);
-                        currentRowData[col] = CellData.bool(value);
-                        maxColInRow = Math.max(maxColInRow, col);
-                    }
-                }
-                
-                @Override
-                public void onCellBlank(int row, int col) {
-                    if (currentRowData != null) {
-                        ensureCapacity(col + 1);
-                        currentRowData[col] = CellData.blank();
-                        maxColInRow = Math.max(maxColInRow, col);
-                    }
-                }
-                
-                @Override
-                public void onCellDate(int row, int col, double excelDate) {
-                    if (currentRowData != null) {
-                        ensureCapacity(col + 1);
-                        currentRowData[col] = CellData.date((long)excelDate);
-                        maxColInRow = Math.max(maxColInRow, col);
-                    }
-                }
-                
-                private void ensureCapacity(int required) {
-                    if (required > currentRowData.length) {
-                        CellData[] newData = new CellData[required];
-                        System.arraycopy(currentRowData, 0, newData, 0, currentRowData.length);
-                        currentRowData = newData;
-                    }
-                }
-                
-                @Override
-                public void onRowEnd(int rowIndex) {
-                    if (currentRowData != null) {
-                        if (maxColInRow >= 0) {
-                            CellData[] trimmed = new CellData[maxColInRow + 1];
-                            System.arraycopy(currentRowData, 0, trimmed, 0, maxColInRow + 1);
-                            result.add(trimmed);
-                        } else {
-                            result.add(new CellData[0]);
-                        }
-                        currentRowData = null;
-                    }
-                    
-                    if (rowIndex >= fEndRow) {
-                        throw new SheetReader.BatchCompleteException();
-                    }
-                }
-            });
-        } catch (SheetReader.BatchCompleteException e) {
+        if (batchSize <= 0) {
+            return new ArrayList<>();
         }
-        
+
+        PageCursor cursor = pageCursors.get(sheetIndex);
+        // 仅支持向前续读；回退或首次读取时重建游标
+        if (cursor == null || startRow < cursor.nextRow) {
+            closeCursor(sheetIndex);
+            cursor = new PageCursor(getSheetReader(sheetIndex));
+            pageCursors.put(sheetIndex, cursor);
+        }
+
+        // 跳过中间行时不构造 CellData，只前进解析位置
+        if (startRow > cursor.nextRow) {
+            int skipped = cursor.reader.skipTo(startRow);
+            if (skipped < 0) {
+                cursor.nextRow = Integer.MAX_VALUE;
+                return new ArrayList<>();
+            }
+            cursor.nextRow = skipped;
+        }
+
+        List<CellData[]> result = new ArrayList<>(batchSize);
+        int next = cursor.reader.readRange(startRow, startRow + batchSize, result);
+        cursor.nextRow = next < 0 ? Integer.MAX_VALUE : next;
         return result;
     }
     
@@ -228,9 +169,24 @@ public final class XlsbReader implements AutoCloseable {
     private SheetReader getSheetReader(int sheetIndex) throws IOException {
         return new SheetReader(containerReader.getSheetStream(sheetIndex), sst);
     }
+
+    private void closeCursor(int sheetIndex) throws IOException {
+        PageCursor cursor = pageCursors.remove(sheetIndex);
+        if (cursor != null) {
+            cursor.reader.close();
+        }
+    }
     
     @Override
     public void close() throws IOException {
+        for (PageCursor cursor : pageCursors.values()) {
+            try {
+                cursor.reader.close();
+            } catch (IOException ignored) {
+                // 关闭阶段忽略单个 sheet 流的异常，继续释放资源
+            }
+        }
+        pageCursors.clear();
         containerReader.close();
     }
     

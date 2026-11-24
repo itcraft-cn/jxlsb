@@ -1,10 +1,13 @@
 package cn.itcraft.jxlsb.format;
 
+import cn.itcraft.jxlsb.api.CellData;
 import cn.itcraft.jxlsb.api.RowHandler;
 import cn.itcraft.jxlsb.format.record.reader.*;
 import cn.itcraft.jxlsb.memory.*;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
+import java.util.List;
 
 /**
  * Sheet读取器
@@ -35,6 +38,12 @@ public final class SheetReader implements AutoCloseable {
     private final OffHeapAllocator allocator;
     private int currentRow = -1;
     private RowHandler currentHandler = null;
+
+    /** 分页续读使用的持久缓冲，避免每次 readRows 从头解析。 */
+    private byte[] rangeBuffer = new byte[16384];
+    private int rangePos = 0;
+    private int rangeLength = 0;
+    private boolean rangeEof = false;
     
     public SheetReader(InputStream inputStream, SharedStringsTable sst) {
         this.inputStream = inputStream;
@@ -115,6 +124,212 @@ public final class SheetReader implements AutoCloseable {
         handler.onCellText(currentRow, col, value != null ? value : "");
     }
     
+    /**
+     * 从当前游标位置读取 [startRow, endRow) 范围内的行。
+     *
+     * <p>读取到第一个 row >= endRow 的行头时暂停，该行头不会被消费，
+     * 因此下一次调用可以从同一位置继续。返回 endRow 表示已暂停，
+     * 返回 -1 表示 sheet 已结束。
+     *
+     * @param out 结果容器；传 null 时只前进游标、不构造单元格对象
+     */
+    public int readRange(int startRow, int endRow, List<CellData[]> out) throws IOException {
+        CellData[] row = null;
+        int maxCol = -1;
+
+        while (true) {
+            if (!ensureRange(7)) {
+                flushRangeRow(out, row, maxCol);
+                return -1;
+            }
+
+            int recordStart = rangePos;
+            int recordType = VarIntReader.readVarInt(rangeBuffer, recordStart);
+            int typeSize = VarIntReader.varIntSize(recordType);
+            if (!ensureRange(typeSize + 5)) {
+                flushRangeRow(out, row, maxCol);
+                return -1;
+            }
+            int recordSize = VarIntReader.readVarSize(rangeBuffer, recordStart + typeSize);
+            int sizeBytes = VarIntReader.varSizeSize(recordSize);
+            int needed = typeSize + sizeBytes + Math.max(0, recordSize);
+            if (!ensureRange(needed)) {
+                flushRangeRow(out, row, maxCol);
+                return -1;
+            }
+
+            // ensureRange 可能压缩缓冲，重新计算偏移
+            recordStart = rangePos;
+            recordType = VarIntReader.readVarInt(rangeBuffer, recordStart);
+            typeSize = VarIntReader.varIntSize(recordType);
+            recordSize = VarIntReader.readVarSize(rangeBuffer, recordStart + typeSize);
+            sizeBytes = VarIntReader.varSizeSize(recordSize);
+            int payloadPos = recordStart + typeSize + sizeBytes;
+
+            if (recordSize < 0) {
+                rangePos = payloadPos + Math.max(0, recordSize);
+                continue;
+            }
+
+            if (recordType == Biff12RecordType.BrtRowHdr && recordSize >= 4) {
+                int rowIndex = VarIntReader.readIntLE(rangeBuffer, payloadPos);
+                if (rowIndex >= endRow) {
+                    flushRangeRow(out, row, maxCol);
+                    return endRow;
+                }
+                flushRangeRow(out, row, maxCol);
+                row = null;
+                maxCol = -1;
+                if (out != null && rowIndex >= startRow) {
+                    row = new CellData[100];
+                }
+            } else if (row != null && isCellRecord(recordType)) {
+                int col = VarIntReader.readIntLE(rangeBuffer, payloadPos);
+                if (col >= 0) {
+                    row = growRangeRow(row, col + 1);
+                    parseRangeCell(recordType, payloadPos, recordSize, row);
+                    if (col > maxCol) {
+                        maxCol = col;
+                    }
+                }
+            }
+
+            rangePos = payloadPos + recordSize;
+
+            if (recordType == Biff12RecordType.BrtEndSheetData) {
+                flushRangeRow(out, row, maxCol);
+                return -1;
+            }
+        }
+    }
+
+    /** 只前进游标直到 endRow，不构造单元格对象。 */
+    public int skipTo(int endRow) throws IOException {
+        return readRange(0, endRow, null);
+    }
+
+    private void flushRangeRow(List<CellData[]> out, CellData[] row, int maxCol) {
+        if (out == null || row == null) {
+            return;
+        }
+        if (maxCol >= 0) {
+            out.add(Arrays.copyOf(row, maxCol + 1));
+        } else {
+            out.add(new CellData[0]);
+        }
+    }
+
+    private CellData[] growRangeRow(CellData[] row, int required) {
+        if (required <= row.length) {
+            return row;
+        }
+        int capacity = row.length;
+        while (capacity < required) {
+            capacity = capacity < 64 ? capacity * 2 : capacity + (capacity >> 1);
+        }
+        return Arrays.copyOf(row, capacity);
+    }
+
+    private static boolean isCellRecord(int recordType) {
+        switch (recordType) {
+            case Biff12RecordType.BrtCellRk:
+            case Biff12RecordType.BrtCellReal:
+            case Biff12RecordType.BrtCellSt:
+            case Biff12RecordType.BrtCellBool:
+            case Biff12RecordType.BrtCellBlank:
+            case Biff12RecordType.BrtCellIsst:
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    private void parseRangeCell(int recordType, int payloadPos, int recordSize, CellData[] row) {
+        int col = VarIntReader.readIntLE(rangeBuffer, payloadPos);
+        if (col < 0) {
+            return;
+        }
+        switch (recordType) {
+            case Biff12RecordType.BrtCellRk:
+                if (recordSize >= 12) {
+                    int rkValue = VarIntReader.readIntLE(rangeBuffer, payloadPos + 8);
+                    setRangeCell(row, col, CellData.number(VarIntReader.decodeRk(rkValue)));
+                }
+                break;
+            case Biff12RecordType.BrtCellReal:
+                if (recordSize >= 16) {
+                    double value = VarIntReader.readDoubleLE(rangeBuffer, payloadPos + 8);
+                    setRangeCell(row, col, CellData.number(value));
+                }
+                break;
+            case Biff12RecordType.BrtCellSt:
+                if (recordSize >= 12) {
+                    int cch = VarIntReader.readIntLE(rangeBuffer, payloadPos + 8);
+                    if (cch > 0 && 12 + cch * 2 <= recordSize) {
+                        String text = new String(rangeBuffer, payloadPos + 12,
+                                cch * 2, StandardCharsets.UTF_16LE);
+                        setRangeCell(row, col, CellData.text(text));
+                    } else {
+                        setRangeCell(row, col, CellData.text(""));
+                    }
+                }
+                break;
+            case Biff12RecordType.BrtCellBool:
+                if (recordSize >= 9) {
+                    setRangeCell(row, col, CellData.bool(rangeBuffer[payloadPos + 8] != 0));
+                }
+                break;
+            case Biff12RecordType.BrtCellBlank:
+                setRangeCell(row, col, CellData.blank());
+                break;
+            case Biff12RecordType.BrtCellIsst:
+                if (recordSize >= 12) {
+                    int sstIndex = VarIntReader.readIntLE(rangeBuffer, payloadPos + 8);
+                    String value = sst.getString(sstIndex);
+                    setRangeCell(row, col, CellData.text(value != null ? value : ""));
+                }
+                break;
+            default:
+                break;
+        }
+    }
+
+    private void setRangeCell(CellData[] row, int col, CellData value) {
+        if (col >= 0 && col < row.length) {
+            row[col] = value;
+        }
+    }
+
+    private boolean ensureRange(int required) throws IOException {
+        if (rangeLength - rangePos >= required) {
+            return true;
+        }
+        if (rangePos > 0) {
+            int remaining = rangeLength - rangePos;
+            if (remaining > 0) {
+                System.arraycopy(rangeBuffer, rangePos, rangeBuffer, 0, remaining);
+            }
+            rangeLength = remaining;
+            rangePos = 0;
+        }
+        if (required > rangeBuffer.length) {
+            int capacity = rangeBuffer.length;
+            while (capacity < required) {
+                capacity = capacity < 65536 ? capacity * 2 : capacity + (capacity >> 1);
+            }
+            rangeBuffer = Arrays.copyOf(rangeBuffer, capacity);
+        }
+        while (rangeLength < required && !rangeEof) {
+            int read = inputStream.read(rangeBuffer, rangeLength, rangeBuffer.length - rangeLength);
+            if (read < 0) {
+                rangeEof = true;
+            } else {
+                rangeLength += read;
+            }
+        }
+        return rangeLength >= required;
+    }
+
     public void readRows(RowHandler handler) throws IOException {
         byte[] buffer = new byte[16384];
         int bytesRead;
