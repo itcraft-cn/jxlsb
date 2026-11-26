@@ -50,82 +50,33 @@ public final class SharedStringsTable {
      * @throws IOException IO异常
      */
     public void load(InputStream inputStream) throws IOException {
-        try {
-            byte[] buffer = new byte[8192];
-            int bytesRead;
-            int offset = 0;
-            
-            while ((bytesRead = inputStream.read(buffer, offset, buffer.length - offset)) != -1) {
-                offset += bytesRead;
-                
-                int processed = processBuffer(buffer, offset);
-                
-                if (processed < offset) {
-                    int remaining = offset - processed;
-                    if (remaining > 0 && remaining < buffer.length) {
-                        System.arraycopy(buffer, processed, buffer, 0, remaining);
-                    }
-                    offset = remaining;
-                } else {
-                    offset = 0;
+        try (RecordStreamReader reader = new RecordStreamReader(inputStream)) {
+            reader.readAll((recordType, buffer, offset, length) -> {
+                if (recordType == Biff12RecordType.BrtSSTItem) {
+                    strings.add(parseSSTItem(buffer, offset, length));
                 }
-            }
-            
-            if (offset > 0) {
-                processBuffer(buffer, offset);
-            }
-        } finally {
-            inputStream.close();
+            });
         }
-    }
-    
-    private int processBuffer(byte[] buffer, int length) {
-        int pos = 0;
-        
-        while (pos + 2 <= length) {
-            int recordType = VarIntReader.readVarInt(buffer, pos);
-            int typeSize = VarIntReader.varIntSize(recordType);
-            pos += typeSize;
-            
-            if (pos >= length) return pos - typeSize;
-            
-            int recordSize = VarIntReader.readVarSize(buffer, pos);
-            int sizeBytes = VarIntReader.varSizeSize(recordSize);
-            pos += sizeBytes;
-            
-            if (recordSize < 0) {
-                pos += Math.max(0, recordSize);
-                continue;
-            }
-            
-            if (pos + recordSize > length) {
-                return pos - typeSize - sizeBytes;
-            }
-            
-            if (recordType == Biff12RecordType.BrtSSTItem) {
-                String text = parseSSTItem(buffer, pos, recordSize);
-                strings.add(text);
-            }
-            
-            pos += recordSize;
-        }
-        
-        return pos;
     }
     
     private String parseSSTItem(byte[] buffer, int offset, int size) {
-        int flags = buffer[offset];
+        // RichStr = flags(1) + XLWideString(cch(4) + UTF-16LE 字符)
+        if (size < 5) {
+            return "";
+        }
         int strOffset = offset + 1;
-        
         int length = VarIntReader.readIntLE(buffer, strOffset);
+        if (length <= 0) {
+            return "";
+        }
+        int availableChars = (size - 5) / 2;
+        if (length > availableChars) {
+            length = availableChars;
+        }
         if (length == 0) {
             return "";
         }
-        
-        byte[] strBytes = new byte[length * 2];
-        System.arraycopy(buffer, strOffset + 4, strBytes, 0, Math.min(strBytes.length, size - 5));
-        
-        return new String(strBytes, StandardCharsets.UTF_16LE);
+        return new String(buffer, strOffset + 4, length * 2, StandardCharsets.UTF_16LE);
     }
     
     public byte[] toBiff12Bytes() throws IOException {

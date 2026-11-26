@@ -32,55 +32,11 @@ public final class TemplateSheetReader {
     }
     
     private void analyzeSheet() throws IOException {
-        byte[] buffer = new byte[16384];
-        int bytesRead;
-        int offset = 0;
-        
-        while ((bytesRead = inputStream.read(buffer, offset, buffer.length - offset)) != -1) {
-            offset += bytesRead;
-            int processed = processBuffer(buffer, offset);
-            
-            if (processed > 0 && processed < offset) {
-                byte[] remaining = new byte[offset - processed];
-                System.arraycopy(buffer, processed, remaining, 0, remaining.length);
-                System.arraycopy(remaining, 0, buffer, 0, remaining.length);
-                offset = remaining.length;
-            } else {
-                offset = 0;
-            }
-        }
-        
-        analyzed = true;
-        inputStream.close();
-    }
-    
-    private int processBuffer(byte[] buffer, int length) {
-        int pos = 0;
-        
-        while (pos + 2 <= length) {
-            int recordType = VarIntReader.readVarInt(buffer, pos);
-            int typeSize = VarIntReader.varIntSize(recordType);
-            pos += typeSize;
-            
-            if (pos >= length) break;
-            
-            int recordSize = VarIntReader.readVarSize(buffer, pos);
-            int sizeBytes = VarIntReader.varSizeSize(recordSize);
-            pos += sizeBytes;
-            
-            if (recordSize < 0 || recordSize > length) {
-                pos += Math.max(0, recordSize);
-                continue;
-            }
-            
-            if (recordSize > 0 && pos + recordSize > length) {
-                return pos - typeSize - sizeBytes;
-            }
-            
-            try {
+        try (RecordStreamReader reader = new RecordStreamReader(inputStream)) {
+            reader.readAll((recordType, buffer, offset, length) -> {
                 switch (recordType) {
                     case Biff12RecordType.BrtRowHdr:
-                        handleBrtRowHdr(buffer, pos, recordSize);
+                        handleBrtRowHdr(buffer, offset, length);
                         break;
                     
                     case Biff12RecordType.BrtCellRk:
@@ -89,28 +45,27 @@ public final class TemplateSheetReader {
                     case Biff12RecordType.BrtCellBool:
                     case Biff12RecordType.BrtCellBlank:
                     case Biff12RecordType.BrtCellIsst:
-                        handleCell(buffer, pos, recordSize);
+                        handleCell(buffer, offset, length);
+                        break;
+                    default:
                         break;
                 }
-                
-                pos += recordSize;
-            } catch (Exception e) {
-                pos += recordSize;
-            }
+            });
         }
-        
-        return pos;
+        analyzed = true;
     }
     
     private void handleBrtRowHdr(byte[] buffer, int offset, int size) {
-        if (offset + 4 > buffer.length) return;
+        if (size < 4) return;
         int row = VarIntReader.readIntLE(buffer, offset);
+        if (row < 0 || row >= Limits.MAX_ROWS) return;
         maxRow = Math.max(maxRow, row);
     }
     
     private void handleCell(byte[] buffer, int offset, int size) {
-        if (offset + 4 > buffer.length) return;
+        if (size < 4) return;
         int col = VarIntReader.readIntLE(buffer, offset);
+        if (col < 0 || col >= Limits.MAX_COLUMNS) return;
         maxColumn = Math.max(maxColumn, col);
     }
 }

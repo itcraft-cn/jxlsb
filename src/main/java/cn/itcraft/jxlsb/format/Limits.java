@@ -24,6 +24,14 @@ public final class Limits {
     /** Excel 规范最大行数。 */
     public static final int MAX_ROWS = 1048576;
 
+    /**
+     * 单条 BIFF12 记录的硬上限（16 MiB）。
+     *
+     * <p>正常 XLSB 记录远小于此值（单元格文本上限 32767 字符）；该上限用于阻止
+     * 文件声明的超大 recordSize 触发巨量堆分配。
+     */
+    public static final int MAX_RECORD_SIZE = 16 * 1024 * 1024;
+
     /** 超出上限时的行为。 */
     public enum OverflowBehavior {
         ERROR,

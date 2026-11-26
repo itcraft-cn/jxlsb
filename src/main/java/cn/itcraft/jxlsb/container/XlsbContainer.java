@@ -17,7 +17,7 @@ public final class XlsbContainer implements AutoCloseable {
     }
     
     /** 默认压缩级别：速度优先。 */
-    public static final int DEFAULT_COMPRESSION_LEVEL = 1;
+    public static final int DEFAULT_COMPRESSION_LEVEL = 6;
 
     public static XlsbContainer create(Path path) throws IOException {
         return create(path, DEFAULT_COMPRESSION_LEVEL);

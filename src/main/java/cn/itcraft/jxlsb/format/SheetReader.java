@@ -2,6 +2,7 @@ package cn.itcraft.jxlsb.format;
 
 import cn.itcraft.jxlsb.api.CellData;
 import cn.itcraft.jxlsb.api.RowHandler;
+import cn.itcraft.jxlsb.exception.XlsbException;
 import cn.itcraft.jxlsb.format.record.reader.*;
 import cn.itcraft.jxlsb.memory.*;
 import java.io.*;
@@ -40,7 +41,11 @@ public final class SheetReader implements AutoCloseable {
     private RowHandler currentHandler = null;
 
     /** 分页续读使用的持久缓冲，避免每次 readRows 从头解析。 */
-    private byte[] rangeBuffer = new byte[16384];
+    private static final int INITIAL_RANGE_BUFFER = 16384;
+    /** rangeBuffer 超过该阈值后，在下一次读取时回落到初始容量。 */
+    private static final int MAX_RANGE_BUFFER = 1024 * 1024;
+
+    private byte[] rangeBuffer = new byte[INITIAL_RANGE_BUFFER];
     private int rangePos = 0;
     private int rangeLength = 0;
     private boolean rangeEof = false;
@@ -57,7 +62,11 @@ public final class SheetReader implements AutoCloseable {
         }
         
         if (size < 4) return;
-        currentRow = VarIntReader.readIntLE(buffer, offset);
+        int row = VarIntReader.readIntLE(buffer, offset);
+        if (row < 0 || row >= Limits.MAX_ROWS) {
+            return;
+        }
+        currentRow = row;
         currentHandler = handler;
         
         int numSpans = 0;
@@ -76,7 +85,13 @@ public final class SheetReader implements AutoCloseable {
     }
     
     private void handleBrtCellRk(byte[] buffer, int offset, int size, RowHandler handler) {
+        if (size < 12) {
+            return;
+        }
         int col = VarIntReader.readIntLE(buffer, offset);
+        if (!isValidColumn(col)) {
+            return;
+        }
         int rkValue = VarIntReader.readIntLE(buffer, offset + 8);
         
         double value = VarIntReader.decodeRk(rkValue);
@@ -84,16 +99,28 @@ public final class SheetReader implements AutoCloseable {
     }
     
     private void handleBrtCellReal(byte[] buffer, int offset, int size, RowHandler handler) {
+        if (size < 16) {
+            return;
+        }
         int col = VarIntReader.readIntLE(buffer, offset);
+        if (!isValidColumn(col)) {
+            return;
+        }
         double value = VarIntReader.readDoubleLE(buffer, offset + 8);
         
         handler.onCellNumber(currentRow, col, value);
     }
     
     private void handleBrtCellSt(byte[] buffer, int offset, int size, RowHandler handler) {
+        if (size < 12) {
+            return;
+        }
         int col = VarIntReader.readIntLE(buffer, offset);
+        if (!isValidColumn(col)) {
+            return;
+        }
         int cch = VarIntReader.readIntLE(buffer, offset + 8);
-        if (cch <= 0 || 12 + cch * 2 > size) {
+        if (cch <= 0 || cch > (size - 12) / 2) {
             handler.onCellText(currentRow, col, "");
             return;
         }
@@ -102,26 +129,50 @@ public final class SheetReader implements AutoCloseable {
     }
     
     private void handleBrtCellBool(byte[] buffer, int offset, int size, RowHandler handler) {
+        if (size < 9) {
+            return;
+        }
         int col = VarIntReader.readIntLE(buffer, offset);
+        if (!isValidColumn(col)) {
+            return;
+        }
         boolean value = buffer[offset + 8] != 0;
         
         handler.onCellBoolean(currentRow, col, value);
     }
     
     private void handleBrtCellBlank(byte[] buffer, int offset, int size, RowHandler handler) {
+        if (size < 4) {
+            return;
+        }
         int col = VarIntReader.readIntLE(buffer, offset);
+        if (!isValidColumn(col)) {
+            return;
+        }
         
         handler.onCellBlank(currentRow, col);
     }
     
     private void handleBrtCellIsst(byte[] buffer, int offset, int size, RowHandler handler) {
-        if (size < 12) return;
+        if (size < 12) {
+            return;
+        }
         
         int col = VarIntReader.readIntLE(buffer, offset);
+        if (!isValidColumn(col)) {
+            return;
+        }
         int sstIndex = VarIntReader.readIntLE(buffer, offset + 8);
+        if (sstIndex < 0 || sstIndex >= sst.size()) {
+            return;
+        }
         
         String value = sst.getString(sstIndex);
         handler.onCellText(currentRow, col, value != null ? value : "");
+    }
+    
+    private static boolean isValidColumn(int col) {
+        return col >= 0 && col < Limits.MAX_COLUMNS;
     }
     
     /**
@@ -152,7 +203,11 @@ public final class SheetReader implements AutoCloseable {
             }
             int recordSize = VarIntReader.readVarSize(rangeBuffer, recordStart + typeSize);
             int sizeBytes = VarIntReader.varSizeSize(recordSize);
-            int needed = typeSize + sizeBytes + Math.max(0, recordSize);
+            if (recordSize < 0 || recordSize > Limits.MAX_RECORD_SIZE) {
+                throw new IOException("Invalid BIFF12 record size " + recordSize
+                        + " (hard limit " + Limits.MAX_RECORD_SIZE + ")");
+            }
+            int needed = typeSize + sizeBytes + recordSize;
             if (!ensureRange(needed)) {
                 flushRangeRow(out, row, maxCol);
                 return -1;
@@ -173,6 +228,10 @@ public final class SheetReader implements AutoCloseable {
 
             if (recordType == Biff12RecordType.BrtRowHdr && recordSize >= 4) {
                 int rowIndex = VarIntReader.readIntLE(rangeBuffer, payloadPos);
+                if (rowIndex < 0 || rowIndex >= Limits.MAX_ROWS) {
+                    throw new XlsbException("Invalid row index " + rowIndex
+                            + " (max " + Limits.MAX_ROWS + ")");
+                }
                 if (rowIndex >= endRow) {
                     flushRangeRow(out, row, maxCol);
                     return endRow;
@@ -185,7 +244,7 @@ public final class SheetReader implements AutoCloseable {
                 }
             } else if (row != null && isCellRecord(recordType)) {
                 int col = VarIntReader.readIntLE(rangeBuffer, payloadPos);
-                if (col >= 0) {
+                if (col >= 0 && col < Limits.MAX_COLUMNS) {
                     row = growRangeRow(row, col + 1);
                     parseRangeCell(recordType, payloadPos, recordSize, row);
                     if (col > maxCol) {
@@ -265,7 +324,7 @@ public final class SheetReader implements AutoCloseable {
             case Biff12RecordType.BrtCellSt:
                 if (recordSize >= 12) {
                     int cch = VarIntReader.readIntLE(rangeBuffer, payloadPos + 8);
-                    if (cch > 0 && 12 + cch * 2 <= recordSize) {
+                    if (cch > 0 && cch <= (recordSize - 12) / 2) {
                         String text = new String(rangeBuffer, payloadPos + 12,
                                 cch * 2, StandardCharsets.UTF_16LE);
                         setRangeCell(row, col, CellData.text(text));
@@ -285,8 +344,10 @@ public final class SheetReader implements AutoCloseable {
             case Biff12RecordType.BrtCellIsst:
                 if (recordSize >= 12) {
                     int sstIndex = VarIntReader.readIntLE(rangeBuffer, payloadPos + 8);
-                    String value = sst.getString(sstIndex);
-                    setRangeCell(row, col, CellData.text(value != null ? value : ""));
+                    if (sstIndex >= 0 && sstIndex < sst.size()) {
+                        String value = sst.getString(sstIndex);
+                        setRangeCell(row, col, CellData.text(value != null ? value : ""));
+                    }
                 }
                 break;
             default:
@@ -312,18 +373,38 @@ public final class SheetReader implements AutoCloseable {
             rangeLength = remaining;
             rangePos = 0;
         }
+        if (rangeBuffer.length > MAX_RANGE_BUFFER && rangeLength < MAX_RANGE_BUFFER) {
+            int target = Math.max(INITIAL_RANGE_BUFFER, rangeLength);
+            rangeBuffer = Arrays.copyOf(rangeBuffer, target);
+        }
         if (required > rangeBuffer.length) {
+            if (required > Limits.MAX_RECORD_SIZE + 6) {
+                throw new IOException("Requested BIFF12 record buffer " + required
+                        + " exceeds hard limit " + Limits.MAX_RECORD_SIZE);
+            }
             int capacity = rangeBuffer.length;
             while (capacity < required) {
-                capacity = capacity < 65536 ? capacity * 2 : capacity + (capacity >> 1);
+                int grown = capacity < 65536 ? capacity * 2 : capacity + (capacity >> 1);
+                if (grown <= capacity || grown > Limits.MAX_RECORD_SIZE + 6) {
+                    capacity = required;
+                    break;
+                }
+                capacity = grown;
             }
             rangeBuffer = Arrays.copyOf(rangeBuffer, capacity);
         }
+        int zeroReads = 0;
         while (rangeLength < required && !rangeEof) {
             int read = inputStream.read(rangeBuffer, rangeLength, rangeBuffer.length - rangeLength);
             if (read < 0) {
                 rangeEof = true;
+            } else if (read == 0) {
+                zeroReads++;
+                if (zeroReads > 16) {
+                    throw new IOException("InputStream made no progress while reading worksheet record");
+                }
             } else {
+                zeroReads = 0;
                 rangeLength += read;
             }
         }
@@ -331,32 +412,9 @@ public final class SheetReader implements AutoCloseable {
     }
 
     public void readRows(RowHandler handler) throws IOException {
-        byte[] buffer = new byte[16384];
-        int bytesRead;
-        int offset = 0;
-        int totalRead = 0;
-        
         try {
-            while ((bytesRead = inputStream.read(buffer, offset, buffer.length - offset)) != -1) {
-                offset += bytesRead;
-                totalRead += bytesRead;
-                
-                int processed = processSheetBuffer(buffer, offset, handler);
-                
-                if (processed < offset) {
-                    int remaining = offset - processed;
-                    if (remaining > 0 && remaining < buffer.length) {
-                        System.arraycopy(buffer, processed, buffer, 0, remaining);
-                    }
-                    offset = remaining;
-                } else {
-                    offset = 0;
-                }
-            }
-            
-            if (offset > 0) {
-                processSheetBuffer(buffer, offset, handler);
-            }
+            new RecordStreamReader(inputStream).readAll(
+                    (recordType, buffer, offset, length) -> processRecord(recordType, buffer, offset, length, handler));
             
             // 结束最后一行
             if (currentRow >= 0 && currentHandler != null) {
@@ -364,97 +422,51 @@ public final class SheetReader implements AutoCloseable {
             }
         } catch (BatchCompleteException e) {
             // 正常结束，读取到目标行数
-            // 结束最后一行
             if (currentRow >= 0 && currentHandler != null) {
                 currentHandler.onRowEnd(currentRow);
             }
         }
     }
     
-    private int processSheetBuffer(byte[] buffer, int length, RowHandler handler) {
-        int pos = 0;
-        
-        while (pos + 2 <= length) {
-            int recordType = VarIntReader.readVarInt(buffer, pos);
-            int typeSize = VarIntReader.varIntSize(recordType);
-            pos += typeSize;
-            
-            if (pos >= length) break;
-            
-            int recordSize = VarIntReader.readVarSize(buffer, pos);
-            int sizeBytes = VarIntReader.varSizeSize(recordSize);
-            pos += sizeBytes;
-            
-            if (recordSize < 0 || recordSize > length) {
-                pos += Math.max(0, recordSize);
-                continue;
+    private void processRecord(int recordType, byte[] buffer, int offset, int length, RowHandler handler)
+            throws IOException {
+        try {
+            switch (recordType) {
+                case Biff12RecordType.BrtRowHdr:
+                    handleBrtRowHdr(buffer, offset, length, handler);
+                    break;
+                    
+                case Biff12RecordType.BrtCellRk:
+                    handleBrtCellRk(buffer, offset, length, handler);
+                    break;
+                    
+                case Biff12RecordType.BrtCellReal:
+                    handleBrtCellReal(buffer, offset, length, handler);
+                    break;
+                    
+                case Biff12RecordType.BrtCellSt:
+                    handleBrtCellSt(buffer, offset, length, handler);
+                    break;
+                    
+                case Biff12RecordType.BrtCellBool:
+                    handleBrtCellBool(buffer, offset, length, handler);
+                    break;
+                    
+                case Biff12RecordType.BrtCellBlank:
+                    handleBrtCellBlank(buffer, offset, length, handler);
+                    break;
+                    
+                case Biff12RecordType.BrtCellIsst:
+                    handleBrtCellIsst(buffer, offset, length, handler);
+                    break;
+                default:
+                    break;
             }
-            
-            if (recordSize > 0 && pos + recordSize > length) {
-                return pos - typeSize - sizeBytes;
-            }
-            
-            try {
-                switch (recordType) {
-                    case Biff12RecordType.BrtRowHdr:
-                        handleBrtRowHdr(buffer, pos, recordSize, handler);
-                        break;
-                        
-                    case Biff12RecordType.BrtCellRk:
-                        handleBrtCellRk(buffer, pos, recordSize, handler);
-                        break;
-                        
-                    case Biff12RecordType.BrtCellReal:
-                        handleBrtCellReal(buffer, pos, recordSize, handler);
-                        break;
-                        
-                    case Biff12RecordType.BrtCellSt:
-                        handleBrtCellSt(buffer, pos, recordSize, handler);
-                        break;
-                        
-                    case Biff12RecordType.BrtCellBool:
-                        handleBrtCellBool(buffer, pos, recordSize, handler);
-                        break;
-                        
-                    case Biff12RecordType.BrtCellBlank:
-                        handleBrtCellBlank(buffer, pos, recordSize, handler);
-                        break;
-                        
-                    case Biff12RecordType.BrtCellIsst:
-                        handleBrtCellIsst(buffer, pos, recordSize, handler);
-                        break;
-                }
-                
-                pos += recordSize;
-            } catch (BatchCompleteException e) {
-                throw e;
-            } catch (Exception e) {
-                pos += recordSize;
-            }
+        } catch (BatchCompleteException e) {
+            throw e;
+        } catch (RuntimeException e) {
+            // 单条坏记录不影响后续记录；与既有兼容行为保持一致。
         }
-        
-        return pos;
-    }
-    
-    private String readXLWideString(byte[] buffer, int offset) {
-        if (offset + 4 > buffer.length) {
-            return "";
-        }
-        
-        int length = VarIntReader.readIntLE(buffer, offset);
-        if (length == 0) {
-            return "";
-        }
-        
-        int strBytesLength = length * 2;
-        if (offset + 4 + strBytesLength > buffer.length) {
-            return "";
-        }
-        
-        byte[] strBytes = new byte[strBytesLength];
-        System.arraycopy(buffer, offset + 4, strBytes, 0, strBytesLength);
-        
-        return new String(strBytes, StandardCharsets.UTF_16LE);
     }
     
     @Override

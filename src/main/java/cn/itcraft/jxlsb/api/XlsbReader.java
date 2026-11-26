@@ -128,6 +128,14 @@ public final class XlsbReader implements AutoCloseable {
         if (batchSize <= 0) {
             return new ArrayList<>();
         }
+        if (startRow < 0) {
+            throw new IllegalArgumentException("startRow must not be negative: " + startRow);
+        }
+        if (startRow >= Limits.MAX_ROWS) {
+            return new ArrayList<>();
+        }
+        // 用 long 计算结束行，避免 startRow + batchSize 溢出，并按 Excel 行上限截断。
+        int endRow = (int) Math.min((long) startRow + batchSize, Limits.MAX_ROWS);
 
         PageCursor cursor = pageCursors.get(sheetIndex);
         // 仅支持向前续读；回退或首次读取时重建游标
@@ -147,8 +155,8 @@ public final class XlsbReader implements AutoCloseable {
             cursor.nextRow = skipped;
         }
 
-        List<CellData[]> result = new ArrayList<>(batchSize);
-        int next = cursor.reader.readRange(startRow, startRow + batchSize, result);
+        List<CellData[]> result = new ArrayList<>(Math.min(batchSize, 1024));
+        int next = cursor.reader.readRange(startRow, endRow, result);
         cursor.nextRow = next < 0 ? Integer.MAX_VALUE : next;
         return result;
     }

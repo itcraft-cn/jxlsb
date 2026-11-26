@@ -12,6 +12,7 @@ import cn.itcraft.jxlsb.format.SheetWriter;
 import cn.itcraft.jxlsb.format.StylesWriter;
 import cn.itcraft.jxlsb.format.SheetReader;
 import cn.itcraft.jxlsb.format.SheetParser;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.io.IOException;
 import java.io.InputStream;
@@ -22,6 +23,7 @@ import java.util.Objects;
 
 public final class XlsbWriter implements AutoCloseable {
     
+    private final Path path;
     private final XlsbContainer container;
     private final SharedStringsTable sharedStrings;
     private final WorkbookWriter workbookWriter;
@@ -49,6 +51,7 @@ public final class XlsbWriter implements AutoCloseable {
     
     private XlsbWriter(Builder builder) throws IOException {
         Objects.requireNonNull(builder.path, "Output path must not be null");
+        this.path = builder.path;
         this.container = XlsbContainer.create(builder.path, builder.compressionLevel);
         
         if (builder.template != null) {
@@ -450,17 +453,72 @@ public final class XlsbWriter implements AutoCloseable {
     
     @Override
     public void close() throws IOException {
-        if (isTemplateMode) {
-            updateSharedStrings();
-        } else if (sheetCount > 0) {
-            writeContainerStructure();
+        IOException primary = null;
+        RuntimeException runtime = null;
+        try {
+            if (isTemplateMode) {
+                updateSharedStrings();
+            } else if (sheetCount > 0) {
+                writeContainerStructure();
+            }
+        } catch (IOException e) {
+            primary = e;
+        } catch (RuntimeException e) {
+            runtime = e;
+        } finally {
+            if (templateReader != null) {
+                try {
+                    templateReader.close();
+                } catch (IOException e) {
+                    primary = appendSuppressed(primary, e);
+                } catch (RuntimeException e) {
+                    runtime = appendSuppressed(runtime, e);
+                } finally {
+                    templateReader = null;
+                }
+            }
+            try {
+                container.close();
+            } catch (IOException e) {
+                primary = appendSuppressed(primary, e);
+            } catch (RuntimeException e) {
+                runtime = appendSuppressed(runtime, e);
+            }
         }
-        
-        if (isTemplateMode && templateReader != null) {
-            templateReader.close();
+
+        if (primary != null || runtime != null) {
+            // 写 part 或收尾失败时删除半成品文件，避免留下不可用产物。
+            try {
+                Files.deleteIfExists(path);
+            } catch (IOException ignored) {
+                // 删除失败不应覆盖原始异常。
+            }
         }
-        
-        container.close();
+        if (primary != null) {
+            if (runtime != null) {
+                primary.addSuppressed(runtime);
+            }
+            throw primary;
+        }
+        if (runtime != null) {
+            throw runtime;
+        }
+    }
+
+    private static IOException appendSuppressed(IOException primary, Throwable extra) {
+        if (primary == null) {
+            return extra instanceof IOException ? (IOException) extra : new IOException(extra);
+        }
+        primary.addSuppressed(extra);
+        return primary;
+    }
+
+    private static RuntimeException appendSuppressed(RuntimeException primary, Throwable extra) {
+        if (primary == null) {
+            return extra instanceof RuntimeException ? (RuntimeException) extra : new RuntimeException(extra);
+        }
+        primary.addSuppressed(extra);
+        return primary;
     }
     
     private void updateSharedStrings() throws IOException {
@@ -520,7 +578,7 @@ public final class XlsbWriter implements AutoCloseable {
         }
 
         /**
-         * ZIP 压缩级别（0=store，1-9=deflate）；默认 1，速度优先。
+         * ZIP 压缩级别（0=store，1-9=deflate）；默认 6。
          */
         public Builder compressionLevel(int compressionLevel) {
             if (compressionLevel < 0 || compressionLevel > 9) {

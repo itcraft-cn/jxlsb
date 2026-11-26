@@ -23,7 +23,15 @@ public final class SheetWriter {
     
     private static final int MIN_RK_INTEGER = -536870912;
     private static final int MAX_RK_INTEGER = 536870911;
-    private static final long EXCEL_EPOCH_MILLIS = -2208988800000L;
+    /**
+     * Excel 日期原点（1899-12-30 UTC 的毫秒值）。
+     *
+     * <p>Excel 为兼容虚构的 1900-02-29，现代日期实际以 1899-12-30 为第 0 天；
+     * 1900-03-01 之前的日期需要额外减去 1 天补偿该虚构日期。
+     */
+    private static final long EXCEL_EPOCH_MILLIS = -2209161600000L;
+    /** Excel 虚构 1900-02-29 之后的第一个日期（1900-03-01）序列号。 */
+    private static final double EXCEL_LEAP_BUG_THRESHOLD = 61.0;
     private static final String DEFAULT_DATE_FORMAT = "m/d/yy h:mm";
     
     private static final byte[] ROW_HEIGHT_BYTES = {0x0E, 0x01};
@@ -279,12 +287,17 @@ public final class SheetWriter {
     }
     
     /**
-     * 将Unix时间戳转换为Excel日期序列号
-     * Excel日期从1900-01-01开始（序列号1.0）
+     * 将 Unix 时间戳转换为 Excel 日期序列号。
+     *
+     * <p>以 1899-12-30 为第 0 天；1900-03-01 之前的日期（序列号 &lt; 61）
+     * 减去 1 天，补偿 Excel 虚构的 1900-02-29。
      */
     private double toExcelDate(long timestamp) {
         double days = (timestamp - EXCEL_EPOCH_MILLIS) / (24.0 * 60 * 60 * 1000);
-        return days + 1.0;
+        if (days < EXCEL_LEAP_BUG_THRESHOLD) {
+            return days - 1.0;
+        }
+        return days;
     }
     
     /**

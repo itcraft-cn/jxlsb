@@ -20,6 +20,7 @@ public final class SheetParser implements AutoCloseable {
     private final List<MergeCell> mergeCells = new ArrayList<>();
     private int maxRow = -1;
     private int maxCol = -1;
+    private int currentRow = -1;
     
     public static final class CellInfo {
         public final int row;
@@ -59,25 +60,7 @@ public final class SheetParser implements AutoCloseable {
     }
     
     public List<CellInfo> parse() throws IOException {
-        byte[] buffer = new byte[16384];
-        int bytesRead;
-        int offset = 0;
-        int currentRow = -1;
-        
-        while ((bytesRead = inputStream.read(buffer, offset, buffer.length - offset)) != -1) {
-            offset += bytesRead;
-            int processed = processBuffer(buffer, offset, currentRow);
-            
-            if (processed > 0 && processed < offset) {
-                byte[] remaining = new byte[offset - processed];
-                System.arraycopy(buffer, processed, remaining, 0, remaining.length);
-                System.arraycopy(remaining, 0, buffer, 0, remaining.length);
-                offset = remaining.length;
-            } else {
-                offset = 0;
-            }
-        }
-        
+        new RecordStreamReader(inputStream).readAll(this::processRecord);
         return cells;
     }
     
@@ -90,82 +73,65 @@ public final class SheetParser implements AutoCloseable {
     public int getMaxCol() { return maxCol; }
     public List<MergeCell> getMergeCells() { return mergeCells; }
     
-    private int processBuffer(byte[] buffer, int length, int currentRow) {
-        int pos = 0;
-        
-        while (pos + 2 <= length) {
-            int recordType = VarIntReader.readVarInt(buffer, pos);
-            int typeSize = VarIntReader.varIntSize(recordType);
-            pos += typeSize;
-            
-            if (pos >= length) break;
-            
-            int recordSize = VarIntReader.readVarSize(buffer, pos);
-            int sizeBytes = VarIntReader.varSizeSize(recordSize);
-            pos += sizeBytes;
-            
-            if (recordSize < 0 || recordSize > length) {
-                pos += Math.max(0, recordSize);
-                continue;
-            }
-            
-            if (recordSize > 0 && pos + recordSize > length) {
-                return pos - typeSize - sizeBytes;
-            }
-            
-            try {
-                switch (recordType) {
-                    case Biff12RecordType.BrtRowHdr:
-                        currentRow = VarIntReader.readIntLE(buffer, pos);
-                        maxRow = Math.max(maxRow, currentRow);
-                        break;
-                    
-                    case Biff12RecordType.BrtCellIsst:
-                        handleCellIsst(buffer, pos, recordSize, currentRow);
-                        break;
-                    
-                    case Biff12RecordType.BrtCellSt:
-                        handleCellSt(buffer, pos, recordSize, currentRow);
-                        break;
-                    
-                    case Biff12RecordType.BrtCellReal:
-                        handleCellReal(buffer, pos, recordSize, currentRow);
-                        break;
-                    
-                    case Biff12RecordType.BrtCellRk:
-                        handleCellRk(buffer, pos, recordSize, currentRow);
-                        break;
-                    
-                    case Biff12RecordType.BrtCellBool:
-                        handleCellBool(buffer, pos, recordSize, currentRow);
-                        break;
-                    
-                    case Biff12RecordType.BrtCellBlank:
-                        int col = VarIntReader.readIntLE(buffer, pos);
-                        maxCol = Math.max(maxCol, col);
-                        break;
-                    
-                    case Biff12RecordType.BrtMergeCell:
-                        handleMergeCell(buffer, pos, recordSize);
-                        break;
-                }
+    private void processRecord(int recordType, byte[] buffer, int offset, int size) throws IOException {
+        try {
+            switch (recordType) {
+                case Biff12RecordType.BrtRowHdr:
+                    if (size >= 4) {
+                        currentRow = VarIntReader.readIntLE(buffer, offset);
+                        if (currentRow >= 0 && currentRow < Limits.MAX_ROWS) {
+                            maxRow = Math.max(maxRow, currentRow);
+                        }
+                    }
+                    break;
                 
-                pos += recordSize;
-            } catch (Exception e) {
-                log.warn("Failed to process record type {} at position {}: {}", 
-                         recordType, pos, e.getMessage());
-                pos += recordSize;
+                case Biff12RecordType.BrtCellIsst:
+                    handleCellIsst(buffer, offset, size, currentRow);
+                    break;
+                
+                case Biff12RecordType.BrtCellSt:
+                    handleCellSt(buffer, offset, size, currentRow);
+                    break;
+                
+                case Biff12RecordType.BrtCellReal:
+                    handleCellReal(buffer, offset, size, currentRow);
+                    break;
+                
+                case Biff12RecordType.BrtCellRk:
+                    handleCellRk(buffer, offset, size, currentRow);
+                    break;
+                
+                case Biff12RecordType.BrtCellBool:
+                    handleCellBool(buffer, offset, size, currentRow);
+                    break;
+                
+                case Biff12RecordType.BrtCellBlank:
+                    if (size >= 4) {
+                        int col = VarIntReader.readIntLE(buffer, offset);
+                        if (isValidColumn(col)) {
+                            maxCol = Math.max(maxCol, col);
+                        }
+                    }
+                    break;
+                
+                case Biff12RecordType.BrtMergeCell:
+                    handleMergeCell(buffer, offset, size);
+                    break;
+                default:
+                    break;
             }
+        } catch (RuntimeException e) {
+            log.warn("Failed to process record type {}: {}", recordType, e.getMessage());
         }
-        
-        return pos;
     }
     
     private void handleCellIsst(byte[] buffer, int offset, int size, int row) {
+        if (size < 12) return;
         int col = VarIntReader.readIntLE(buffer, offset);
         int styleIndex = readStyleIndex(buffer, offset);
         int sstIdx = VarIntReader.readIntLE(buffer, offset + 8);
-        String text = sst.getString(sstIdx);
+        if (!isValidColumn(col)) return;
+        String text = sstIdx >= 0 && sstIdx < sst.size() ? sst.getString(sstIdx) : null;
         if (text != null) {
             cells.add(new CellInfo(row, col, CellData.text(text), styleIndex));
             maxCol = Math.max(maxCol, col);
@@ -173,10 +139,12 @@ public final class SheetParser implements AutoCloseable {
     }
     
     private void handleCellSt(byte[] buffer, int offset, int size, int row) {
+        if (size < 12) return;
         int col = VarIntReader.readIntLE(buffer, offset);
         int styleIndex = readStyleIndex(buffer, offset);
         int cch = VarIntReader.readIntLE(buffer, offset + 8);
-        if (cch > 0 && 12 + cch * 2 <= size) {
+        if (!isValidColumn(col)) return;
+        if (cch > 0 && cch <= (size - 12) / 2) {
             String text = new String(buffer, offset + 12, cch * 2,
                     java.nio.charset.StandardCharsets.UTF_16LE);
             cells.add(new CellInfo(row, col, CellData.text(text), styleIndex));
@@ -185,31 +153,38 @@ public final class SheetParser implements AutoCloseable {
     }
     
     private void handleCellReal(byte[] buffer, int offset, int size, int row) {
+        if (size < 16) return;
         int col = VarIntReader.readIntLE(buffer, offset);
         int styleIndex = readStyleIndex(buffer, offset);
         double value = VarIntReader.readDoubleLE(buffer, offset + 8);
+        if (!isValidColumn(col)) return;
         cells.add(new CellInfo(row, col, CellData.number(value), styleIndex));
         maxCol = Math.max(maxCol, col);
     }
     
     private void handleCellRk(byte[] buffer, int offset, int size, int row) {
+        if (size < 12) return;
         int col = VarIntReader.readIntLE(buffer, offset);
         int styleIndex = readStyleIndex(buffer, offset);
         int rkValue = VarIntReader.readIntLE(buffer, offset + 8);
+        if (!isValidColumn(col)) return;
         double value = VarIntReader.decodeRk(rkValue);
         cells.add(new CellInfo(row, col, CellData.number(value), styleIndex));
         maxCol = Math.max(maxCol, col);
     }
     
     private void handleCellBool(byte[] buffer, int offset, int size, int row) {
+        if (size < 9) return;
         int col = VarIntReader.readIntLE(buffer, offset);
         int styleIndex = readStyleIndex(buffer, offset);
         boolean value = buffer[offset + 8] != 0;
+        if (!isValidColumn(col)) return;
         cells.add(new CellInfo(row, col, CellData.bool(value), styleIndex));
         maxCol = Math.max(maxCol, col);
     }
     
     private void handleMergeCell(byte[] buffer, int offset, int size) {
+        if (size < 16) return;
         int rowFirst = VarIntReader.readIntLE(buffer, offset);
         int rowLast = VarIntReader.readIntLE(buffer, offset + 4);
         int colFirst = VarIntReader.readIntLE(buffer, offset + 8);
@@ -217,6 +192,10 @@ public final class SheetParser implements AutoCloseable {
         mergeCells.add(new MergeCell(rowFirst, rowLast, colFirst, colLast));
         maxRow = Math.max(maxRow, rowLast);
         maxCol = Math.max(maxCol, colLast);
+    }
+    
+    private static boolean isValidColumn(int col) {
+        return col >= 0 && col < Limits.MAX_COLUMNS;
     }
     
     private int readStyleIndex(byte[] buffer, int offset) {

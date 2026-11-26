@@ -16,60 +16,22 @@ public final class WorkbookReader implements AutoCloseable {
     }
     
     public List<SheetInfo> parseSheetList() throws IOException {
-        List<SheetInfo> sheets = new ArrayList<>();
-        byte[] buffer = new byte[8192];
-        int bytesRead;
-        int offset = 0;
-        
-        while ((bytesRead = inputStream.read(buffer, offset, buffer.length - offset)) != -1) {
-            offset += bytesRead;
-            int processed = processWorkbookBuffer(buffer, offset, sheets);
-            
-            if (processed > 0 && processed < offset) {
-                byte[] remaining = new byte[offset - processed];
-                System.arraycopy(buffer, processed, remaining, 0, remaining.length);
-                System.arraycopy(remaining, 0, buffer, 0, remaining.length);
-                offset = remaining.length;
-            } else {
-                offset = 0;
-            }
-        }
-        
-        return sheets;
-    }
-    
-    private int processWorkbookBuffer(byte[] buffer, int length, List<SheetInfo> sheets) {
-        int pos = 0;
-        
-        while (pos + 2 <= length) {
-            int recordType = VarIntReader.readVarInt(buffer, pos);
-            int typeSize = VarIntReader.varIntSize(recordType);
-            pos += typeSize;
-            
-            if (pos >= length) break;
-            
-            int recordSize = VarIntReader.readVarSize(buffer, pos);
-            int sizeBytes = VarIntReader.varSizeSize(recordSize);
-            pos += sizeBytes;
-            
-            if (recordSize > 0 && pos + recordSize > length) {
-                return pos - typeSize - sizeBytes;
-            }
-            
+        final List<SheetInfo> sheets = new ArrayList<>();
+        new RecordStreamReader(inputStream).readAll((recordType, buffer, offset, length) -> {
             if (recordType == Biff12RecordType.BrtBundleSh) {
-                SheetInfo info = parseBrtBundleSh(buffer, pos, recordSize);
+                SheetInfo info = parseBrtBundleSh(buffer, offset, length);
                 if (info != null) {
                     sheets.add(info);
                 }
             }
-            
-            pos += recordSize;
-        }
-        
-        return pos;
+        });
+        return sheets;
     }
     
     private SheetInfo parseBrtBundleSh(byte[] buffer, int offset, int size) {
+        if (size < 8) {
+            return null;
+        }
         int pos = offset;
         int hsState = VarIntReader.readIntLE(buffer, pos);
         pos += 4;
@@ -77,21 +39,33 @@ public final class WorkbookReader implements AutoCloseable {
         int iTabId = VarIntReader.readIntLE(buffer, pos);
         pos += 4;
         
-        String relId = readXLWideString(buffer, pos);
+        int end = offset + size;
+        String relId = readXLWideString(buffer, pos, end);
         pos += 4 + relId.length() * 2;
         
-        String name = readXLWideString(buffer, pos);
+        String name = readXLWideString(buffer, pos, end);
         
         return new SheetInfo(name, iTabId, relId);
     }
     
-    private String readXLWideString(byte[] buffer, int offset) {
+    private String readXLWideString(byte[] buffer, int offset, int end) {
+        if (offset < 0 || offset + 4 > end) {
+            return "";
+        }
         int length = VarIntReader.readIntLE(buffer, offset);
-        if (length == 0) return "";
-        
-        byte[] bytes = new byte[length * 2];
-        System.arraycopy(buffer, offset + 4, bytes, 0, bytes.length);
-        return new String(bytes, java.nio.charset.StandardCharsets.UTF_16LE);
+        if (length <= 0) {
+            return "";
+        }
+        int available = end - (offset + 4);
+        int byteLength = length * 2;
+        if (byteLength > available) {
+            byteLength = available & ~1;
+        }
+        if (byteLength <= 0) {
+            return "";
+        }
+        return new String(buffer, offset + 4, byteLength,
+                java.nio.charset.StandardCharsets.UTF_16LE);
     }
     
     @Override
