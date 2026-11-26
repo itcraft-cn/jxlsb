@@ -240,7 +240,7 @@ public final class SheetReader implements AutoCloseable {
                 row = null;
                 maxCol = -1;
                 if (out != null && rowIndex >= startRow) {
-                    row = new CellData[100];
+                    row = new CellData[rangeColumnCount(payloadPos, recordSize)];
                 }
             } else if (row != null && isCellRecord(recordType)) {
                 int col = VarIntReader.readIntLE(rangeBuffer, payloadPos);
@@ -272,10 +272,27 @@ public final class SheetReader implements AutoCloseable {
             return;
         }
         if (maxCol >= 0) {
-            out.add(Arrays.copyOf(row, maxCol + 1));
+            int length = maxCol + 1;
+            out.add(length == row.length ? row : Arrays.copyOf(row, length));
         } else {
             out.add(new CellData[0]);
         }
+    }
+
+    /** 根据行头的 span 信息计算列数，用于精确预分配。 */
+    private int rangeColumnCount(int payloadPos, int recordSize) {
+        int columnCount = 16;
+        if (recordSize >= 17) {
+            int numSpans = VarIntReader.readIntLE(rangeBuffer, payloadPos + 13);
+            if (numSpans > 0 && recordSize >= 17 + numSpans * 8) {
+                int lastSpanOffset = payloadPos + 17 + (numSpans - 1) * 8;
+                int lastCol = VarIntReader.readIntLE(rangeBuffer, lastSpanOffset + 4);
+                if (lastCol >= 0 && lastCol < 16_384) {
+                    columnCount = lastCol + 1;
+                }
+            }
+        }
+        return Math.max(1, columnCount);
     }
 
     private CellData[] growRangeRow(CellData[] row, int required) {
