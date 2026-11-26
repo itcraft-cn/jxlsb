@@ -4,6 +4,8 @@
 
 A pure Java XLSB (Excel Binary Workbook) format reader/writer library.
 
+> **Threading model (important)**: this is a **single-threaded library** with no internal locks or thread pool. `XlsbWriter` / `XlsbReader` instances are not thread-safe; do not share one instance across threads. For parallel writes, create one instance and one output file per thread. All performance numbers in this document are **single-threaded** measurements.
+
 ## Design Positioning
 
 This library has a fixed starting point: **high-performance data output (writing)**. Reading was originally meant only for consuming templates. But once reading was in place, high-performance reading became a natural extension of the same core.

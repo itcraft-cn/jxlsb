@@ -9,6 +9,8 @@
 
 jxlsb is a pure Java XLSB (Excel Binary Workbook) reader/writer library. Its fixed starting point is **high-performance data output (writing)**; reading was initially meant only for consuming templates, and high-performance reading followed naturally once reading was complete.
 
+> **Threading model (important)**: this is a **single-threaded library** with no internal locks or thread pool. `XlsbWriter` / `XlsbReader` instances are not thread-safe; do not share one instance across threads. For parallel writes, create one instance and one output file per thread. All performance numbers in this document are **single-threaded** measurements.
+
 ## 2. Requirements
 
 | Item | Requirement |
