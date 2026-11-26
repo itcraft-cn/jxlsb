@@ -1,7 +1,7 @@
 package cn.itcraft.jxlsb.format;
 
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 
 /**
@@ -22,41 +22,21 @@ public final class Biff12Writer {
     /** 高位续位标志 (0x80) */
     private static final int VAR_CONTINUE_FLAG = 0x80;
     
-    private final PatchableByteArrayOutputStream baos;
-    // 实例级别buffer，避免循环内重复创建
-    private final byte[] intBuffer = new byte[4];
-
-    /** 支持按偏移回填的 ByteArrayOutputStream（用于流式维度修补）。 */
-    private static final class PatchableByteArrayOutputStream extends ByteArrayOutputStream {
-
-        PatchableByteArrayOutputStream(int size) {
-            super(size);
-        }
-
-        void setIntLEAt(int offset, int value) {
-            if (offset < 0 || offset + 4 > count) {
-                throw new IndexOutOfBoundsException("offset=" + offset + ", count=" + count);
-            }
-            buf[offset] = (byte) (value & 0xFF);
-            buf[offset + 1] = (byte) ((value >> 8) & 0xFF);
-            buf[offset + 2] = (byte) ((value >> 16) & 0xFF);
-            buf[offset + 3] = (byte) ((value >> 24) & 0xFF);
-        }
-    }
+    private final ByteBufferWriter buffer;
     
     public Biff12Writer() {
         this(64 * 1024);
     }
     
     public Biff12Writer(int estimatedSize) {
-        this.baos = new PatchableByteArrayOutputStream(estimatedSize);
+        this.buffer = new ByteBufferWriter(estimatedSize);
     }
 
     /**
      * 在指定偏移回填一个小端 int（用于事后修补维度等字段）。
      */
     public void setIntLEAt(int offset, int value) {
-        baos.setIntLEAt(offset, value);
+        buffer.setIntLEAt(offset, value);
     }
     
     /**
@@ -74,10 +54,10 @@ public final class Biff12Writer {
      */
     private void writeVarInt(int value) throws IOException {
         if (value > VAR_INT_1BYTE_MAX) {
-            baos.write((value & 0x7F) | VAR_CONTINUE_FLAG);
-            baos.write((value >> 7) & 0x7F);     // 高7位
+            buffer.write((value & 0x7F) | VAR_CONTINUE_FLAG);
+            buffer.write((value >> 7) & 0x7F);     // 高7位
         } else {
-            baos.write(value & 0x7F);
+            buffer.write(value & 0x7F);
         }
     }
     
@@ -87,19 +67,19 @@ public final class Biff12Writer {
      */
     private void writeVarSize(int value) throws IOException {
         if (value <= VAR_SIZE_1BYTE_MAX) {
-            baos.write(value);
+            buffer.write(value);
         } else if (value <= VAR_SIZE_2BYTE_MAX) {
-            baos.write((value & 0x7F) | VAR_CONTINUE_FLAG);
-            baos.write((value >> 7) & 0x7F);
+            buffer.write((value & 0x7F) | VAR_CONTINUE_FLAG);
+            buffer.write((value >> 7) & 0x7F);
         } else if (value <= VAR_SIZE_3BYTE_MAX) {
-            baos.write((value & 0x7F) | VAR_CONTINUE_FLAG);
-            baos.write(((value >> 7) & 0x7F) | VAR_CONTINUE_FLAG);
-            baos.write((value >> 14) & 0x7F);
+            buffer.write((value & 0x7F) | VAR_CONTINUE_FLAG);
+            buffer.write(((value >> 7) & 0x7F) | VAR_CONTINUE_FLAG);
+            buffer.write((value >> 14) & 0x7F);
         } else {
-            baos.write((value & 0x7F) | VAR_CONTINUE_FLAG);
-            baos.write(((value >> 7) & 0x7F) | VAR_CONTINUE_FLAG);
-            baos.write(((value >> 14) & 0x7F) | VAR_CONTINUE_FLAG);
-            baos.write((value >> 21) & 0x7F);
+            buffer.write((value & 0x7F) | VAR_CONTINUE_FLAG);
+            buffer.write(((value >> 7) & 0x7F) | VAR_CONTINUE_FLAG);
+            buffer.write(((value >> 14) & 0x7F) | VAR_CONTINUE_FLAG);
+            buffer.write((value >> 21) & 0x7F);
         }
     }
     
@@ -107,27 +87,21 @@ public final class Biff12Writer {
      * 写入小端序int（使用实例buffer优化）
      */
     public void writeIntLE(int value) throws IOException {
-        intBuffer[0] = (byte)(value & 0xFF);
-        intBuffer[1] = (byte)((value >> 8) & 0xFF);
-        intBuffer[2] = (byte)((value >> 16) & 0xFF);
-        intBuffer[3] = (byte)((value >> 24) & 0xFF);
-        baos.write(intBuffer);
+        buffer.writeIntLE(value);
     }
     
     /**
      * 写入小端序short
      */
     public void writeShortLE(int value) throws IOException {
-        baos.write(value & 0xFF);
-        baos.write((value >> 8) & 0xFF);
+        buffer.writeShortLE(value);
     }
     
     /**
      * 写入小端序long
      */
     public void writeLongLE(long value) throws IOException {
-        writeIntLE((int)(value & 0xFFFFFFFFL));
-        writeIntLE((int)((value >> 32) & 0xFFFFFFFFL));
+        buffer.writeLongLE(value);
     }
     
     /**
@@ -141,7 +115,7 @@ public final class Biff12Writer {
      * 写入字节数组
      */
     public void writeBytes(byte[] data) throws IOException {
-        baos.write(data);
+        buffer.write(data);
     }
     
     /**
@@ -155,7 +129,7 @@ public final class Biff12Writer {
         }
         byte[] utf16le = str.getBytes(StandardCharsets.UTF_16LE);
         writeIntLE(str.length());  // 字符数，不是字节数
-        baos.write(utf16le);
+        buffer.write(utf16le);
     }
     
     /**
@@ -163,11 +137,7 @@ public final class Biff12Writer {
      * 格式：column(4) + iStyleRef(3字节,小端序低24位) + flags(1字节)
      */
     public void writeCell(int column, int styleIndex) throws IOException {
-        writeIntLE(column);
-        baos.write(styleIndex & 0xFF);
-        baos.write((styleIndex >> 8) & 0xFF);
-        baos.write((styleIndex >> 16) & 0xFF);
-        baos.write(0);
+        buffer.writeCell(column, styleIndex);
     }
     
     /**
@@ -178,14 +148,19 @@ public final class Biff12Writer {
     }
     
     public byte[] toByteArray() {
-        return baos.toByteArray();
+        return buffer.toByteArray();
+    }
+
+    /** 直接写入输出流，避免 toByteArray 的整块复制。 */
+    public void writeTo(OutputStream out) throws IOException {
+        buffer.writeTo(out);
     }
     
     public int size() {
-        return baos.size();
+        return buffer.size();
     }
     
     public void reset() {
-        baos.reset();
+        buffer.reset();
     }
 }

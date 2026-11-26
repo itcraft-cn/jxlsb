@@ -16,7 +16,7 @@ public final class XlsbContainer implements AutoCloseable {
         this.fileOut = fileOut;
     }
     
-    /** 默认压缩级别：速度优先。 */
+    /** 默认压缩级别：体积与速度均衡。 */
     public static final int DEFAULT_COMPRESSION_LEVEL = 6;
 
     public static XlsbContainer create(Path path) throws IOException {

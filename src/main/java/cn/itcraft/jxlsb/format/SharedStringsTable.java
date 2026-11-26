@@ -3,9 +3,8 @@ package cn.itcraft.jxlsb.format;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 
 public final class SharedStringsTable {
@@ -13,18 +12,24 @@ public final class SharedStringsTable {
     private static final byte[] SST_FLAGS_ZERO = {0};
     
     private final List<String> strings = new ArrayList<>();
-    private final ConcurrentHashMap<String, Integer> indexMap = new ConcurrentHashMap<>(1024);
-    private final AtomicInteger totalCount = new AtomicInteger(0);
-    
+    private final HashMap<String, Integer> indexMap = new HashMap<>(1024);
+    private int totalCount;
+
+    /**
+     * 添加字符串并返回索引。
+     *
+     * <p>仅由单个 Writer 在写入线程调用，不做同步；共享字符串表不是线程安全的。
+     */
     public int addString(String str) {
-        totalCount.incrementAndGet();
-        synchronized (this) {
-            return indexMap.computeIfAbsent(str, k -> {
-                int newIndex = strings.size();
-                strings.add(k);
-                return newIndex;
-            });
+        totalCount++;
+        Integer existing = indexMap.get(str);
+        if (existing != null) {
+            return existing;
         }
+        int newIndex = strings.size();
+        strings.add(str);
+        indexMap.put(str, newIndex);
+        return newIndex;
     }
     
     public int getCount() {
@@ -32,7 +37,7 @@ public final class SharedStringsTable {
     }
     
     public int getTotalCount() {
-        return totalCount.get();
+        return totalCount;
     }
     
     public String getString(int index) {
@@ -85,7 +90,7 @@ public final class SharedStringsTable {
         // BrtBeginSst
         // 结构：cTotals(4) + cUnique(4)
         w.writeRecordHeader(Biff12RecordType.BrtBeginSst, 8);
-        w.writeIntLE(totalCount.get());
+        w.writeIntLE(totalCount);
         w.writeIntLE(strings.size());
         
         // BrtSSTItem records
