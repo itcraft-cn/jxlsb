@@ -149,7 +149,7 @@ Limits.setOverflow(Limits.OverflowBehavior.CUT, Limits.OverflowBehavior.ERROR);
 
 try (XlsbWriter writer = XlsbWriter.builder()
         .path(Paths.get("output.xlsb"))
-        .compressionLevel(6)   // 0=store, 1-9=deflate; default 1
+        .compressionLevel(6)   // 0=store, 1-9=deflate; default 6
         .build()) {
     writer.writeBatch("Sheet1", supplier, rows, cols);
 }
