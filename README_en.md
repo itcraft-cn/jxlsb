@@ -41,10 +41,12 @@ The rule of thumb: if the goal is to produce a sheet for people to read, or to c
 
 | Library | File Size | Write Time | Format |
 |---|---|---|---|
-| **jxlsb** | **2.72 MB** | **453 ms** | XLSB |
-| FastExcel | 5.42 MB | 521 ms | XLSX |
-| EasyExcel | 4.21 MB | 1121 ms | XLSX |
-| POI | 4.16 MB | 1528 ms | XLSX |
+| **jxlsb** | **2.75 MB** | **354 ms** | XLSB |
+| FastExcel | 5.42 MB | 560 ms | XLSX |
+| EasyExcel | 4.18 MB | 1039 ms | XLSX |
+| POI | 4.15 MB | 1571 ms | XLSX |
+
+> Measured on JDK 27, single-threaded, default compression level 6; 1M figures are from the 1.2.0 baseline and are indicative only.
 
 **1M rows × 10 columns:**
 
@@ -169,6 +171,7 @@ while (true) {
     batchProcess(batch); // Batch process 1000 rows
     offset += 1000;
 }
+// Sequential paging reuses the sheet's read cursor; close the reader to release cursor-held streams
 ```
 
 ## Quick Start
@@ -179,7 +182,7 @@ while (true) {
 <dependency>
     <groupId>cn.itcraft</groupId>
     <artifactId>jxlsb</artifactId>
-    <version>1.2.0</version>
+    <version>1.3.0</version>
 </dependency>
 ```
 
@@ -317,7 +320,7 @@ CellData.time(timestamp)              // h:mm:ss
 
 ## Test Coverage
 
-- **130 tests all passing**
+- **148 tests all passing**
 - Memory layer: allocation, read/write, close, leak detection
 - Format layer: BIFF12 records, VarInt encoding
 - API layer: write, read, streaming append

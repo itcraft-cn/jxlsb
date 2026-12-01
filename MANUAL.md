@@ -27,7 +27,7 @@ jxlsb 是纯 Java 实现的 XLSB（Excel Binary Workbook）读写库。设计出
 <dependency>
     <groupId>cn.itcraft</groupId>
     <artifactId>jxlsb</artifactId>
-    <version>1.2.0</version>
+    <version>1.3.0</version>
 </dependency>
 ```
 
@@ -111,6 +111,9 @@ try (XlsbReader reader = XlsbReader.builder().path(Paths.get("data.xlsb")).build
     }
 }
 ```
+
+> 顺序分页（`startRow` 单调递增）会复用该 sheet 的读取游标，不会每页重扫整表；
+> 回退或乱序读取会重建游标。`XlsbReader` 需关闭以释放游标持有的流。
 
 ### 4.3 模板填充
 
@@ -196,10 +199,12 @@ CellData.time(timestamp)              // h:mm:ss
 
 | 库 | 文件大小 | 写入时间 | 格式 |
 |----|----------|----------|------|
-| **jxlsb** | **2.72 MB** | **453 ms** | XLSB |
-| FastExcel | 5.42 MB | 521 ms | XLSX |
-| EasyExcel | 4.21 MB | 1121 ms | XLSX |
-| POI | 4.16 MB | 1528 ms | XLSX |
+| **jxlsb** | **2.75 MB** | **354 ms** | XLSB |
+| FastExcel | 5.42 MB | 560 ms | XLSX |
+| EasyExcel | 4.18 MB | 1039 ms | XLSX |
+| POI | 4.15 MB | 1571 ms | XLSX |
+
+> 测量环境：JDK 27、单线程、默认压缩级别 6；数值随环境与 JVM 波动。
 
 ## 9. 限制与不支持项
 

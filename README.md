@@ -41,10 +41,12 @@
 
 | 库 | 文件大小 | 写入时间 | 格式 |
 |---|---|---|---|
-| **jxlsb** | **2.72 MB** | **453 ms** | XLSB |
-| FastExcel | 5.42 MB | 521 ms | XLSX |
-| EasyExcel | 4.21 MB | 1121 ms | XLSX |
-| POI | 4.16 MB | 1528 ms | XLSX |
+| **jxlsb** | **2.75 MB** | **354 ms** | XLSB |
+| FastExcel | 5.42 MB | 560 ms | XLSX |
+| EasyExcel | 4.18 MB | 1039 ms | XLSX |
+| POI | 4.15 MB | 1571 ms | XLSX |
+
+> 测量环境：JDK 27、单线程、默认压缩级别 6；1M 数据来自 1.2.0 基准，仅作量级参考。
 
 **1M行 × 10列：**
 
@@ -169,6 +171,7 @@ while (true) {
     batchProcess(batch); // 批量处理1000行
     offset += 1000;
 }
+// 顺序分页会复用该 sheet 的读取游标，避免每页重扫；请关闭 reader 释放游标持有的流
 ```
 
 ## 快速开始
@@ -179,7 +182,7 @@ while (true) {
 <dependency>
     <groupId>cn.itcraft</groupId>
     <artifactId>jxlsb</artifactId>
-    <version>1.2.0</version>
+    <version>1.3.0</version>
 </dependency>
 ```
 
@@ -317,7 +320,7 @@ CellData.time(timestamp)              // h:mm:ss
 
 ## 测试覆盖
 
-- **130个测试全部通过**
+- **148个测试全部通过**
 - 内存层：分配、读写、关闭、泄漏检测
 - 格式层：BIFF12记录、VarInt编码
 - API层：写入、读取、流式追加

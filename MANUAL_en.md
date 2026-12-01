@@ -27,7 +27,7 @@ jxlsb is a pure Java XLSB (Excel Binary Workbook) reader/writer library. Its fix
 <dependency>
     <groupId>cn.itcraft</groupId>
     <artifactId>jxlsb</artifactId>
-    <version>1.2.0</version>
+    <version>1.3.0</version>
 </dependency>
 ```
 
@@ -114,6 +114,10 @@ try (XlsbReader reader = XlsbReader.builder().path(Paths.get("data.xlsb")).build
 }
 ```
 
+> Sequential paging (`startRow` monotonically increasing) reuses the sheet's read cursor instead of
+> rescanning the whole sheet per page; backward or out-of-order reads rebuild the cursor.
+> `XlsbReader` must be closed to release the streams held by cursors.
+
 ### 4.3 Template Fill
 
 ```java
@@ -198,10 +202,12 @@ CellData.time(timestamp)              // h:mm:ss
 
 | Library | File Size | Write Time | Format |
 |---------|-----------|------------|--------|
-| **jxlsb** | **2.72 MB** | **453 ms** | XLSB |
-| FastExcel | 5.42 MB | 521 ms | XLSX |
-| EasyExcel | 4.21 MB | 1121 ms | XLSX |
-| POI | 4.16 MB | 1528 ms | XLSX |
+| **jxlsb** | **2.75 MB** | **354 ms** | XLSB |
+| FastExcel | 5.42 MB | 560 ms | XLSX |
+| EasyExcel | 4.18 MB | 1039 ms | XLSX |
+| POI | 4.15 MB | 1571 ms | XLSX |
+
+> Measured on JDK 27, single-threaded, default compression level 6; numbers vary by environment and JVM.
 
 ## 9. Limitations
 

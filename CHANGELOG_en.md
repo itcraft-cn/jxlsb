@@ -7,7 +7,29 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.3.0] - 2026-12-01
+
+### Performance
+
+- Write: added `ByteBufferWriter` to replace byte-by-byte buffered writes; the shared strings table
+  now uses `HashMap` without `synchronized` / `ConcurrentHashMap` overhead (single writer thread)
+- Read: `readRows` paging now keeps a per-sheet cursor and resumes sequentially instead of rescanning
+  the whole sheet on every page
+- Read: paged reads pre-size row arrays from the row header column count, reducing growth and copying
+
+### Fixed
+
+- Date cell serial epoch corrected to 1899-12-30, compensating for Excel's fictitious 1900-02-29
+  (e.g. 2024-01-01 serial is 45292)
+- Added `RecordStreamReader` for unified record reads: read-to-length, no-progress detection and a
+  16 MiB per-record hard limit; SST, workbook, sheet and template reads now share this implementation
+- `XlsbWriter.close()` now uses try/finally and aggregates suppressed exceptions, deleting the
+  partial file when the write fails
+- Record sizes and row/column indexes aligned with Excel hard limits; `rangeBuffer` falls back above
+  1 MiB; `readRows` end-row computation is overflow-safe
+- Default ZIP compression level changed from 1 to 6 (balance of size and speed)
+- Added tests for date serials, 5000-character shared strings, oversized records, out-of-range
+  rows/columns and close failure paths
 
 ### Changed
 
@@ -21,6 +43,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `ServiceLoader` on the classpath, so selection must use class replacement
   - `sources.jar` now uses the MR layout (overlay sources under `META-INF/versions/25`)
   - Release builds require JDK 25+; JDK 8 builds still work but contain no overlay
+- Documentation: emphasized the single-threaded model and benchmark caveats; compression default
+  documentation synced to 6
+- Version: 1.3.0 released
 
 ## [1.2.0] - 2026-11-09
 

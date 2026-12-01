@@ -15,7 +15,7 @@
 - ✅ 数字格式（百分比、千分位、负红、货币、日期、时间）
 - ✅ Excel/WPS兼容性验证通过
 - ✅ 性能优异：比POI快2-3倍，文件小30-50%
-- ✅ XLSB文件读取
+- ✅ XLSB文件读取（含顺序分页游标续读）
 - ✅ 模板填充（fillBatch/fillAtMarker/startFill）
 - ✅ 合并单元格（模板中合并单元格保留）
 
@@ -72,10 +72,10 @@ writer.endFill();
 ## 性能数据
 
 **100K行 × 10列测试结果：**
-- jxlsb: 2.72 MB, 453 ms
-- FastExcel: 5.42 MB, 521 ms
-- EasyExcel: 4.21 MB, 1121 ms
-- POI: 4.16 MB, 1528 ms
+- jxlsb: 2.75 MB, 354 ms
+- FastExcel: 5.42 MB, 560 ms
+- EasyExcel: 4.18 MB, 1039 ms
+- POI: 4.15 MB, 1571 ms
 
 ## AI guide
 
@@ -85,41 +85,91 @@ writer.endFill();
     - 在开发前，会对需求进行详尽分析，提供多套方案，以上、中、下三策的形式呈现，以备后续决策参考
     - 在设计时，会充分考虑非功能性需求：安全性、可扩展性、可用性、可观测性、性能等
     - 在设计细节时，充分考虑各种设计模式及各语言特性
-2. 你是资深开发者
-    - 对 Java 的 SDK/第三方库均非常了解
-    - 对 JDK 各版本间细节均了解
-    - 对 JVM 调优也非常擅长
-    - 尤其擅长性能调优/反射/多线程/Unsafe底层/网络通信
+2. 你是资深开发者，对 Java 非常了解
+    - 对 JDK 标准库与主流第三方库均非常熟悉，了解各 JDK 版本差异
+    - 擅长 JVM 调优、反射、多线程、Unsafe、网络通信
     - 对 JVM 内存布局非常清楚
-    - 开发上偏好面向对象编程（OOP）+接口
+    - 开发上偏好面向对象编程（OOP）与接口抽象
+
+### 工作准则
+
+1. 编码前先读取本文件与语言规范；信息不足时先检索代码库，不臆造接口、配置与依赖。
+2. 修改遵循最小范围，不顺手重构，不删除或绕过既有测试。
+3. 新增或修改逻辑必须有测试或可复现的验证步骤，并在交付说明中写明验证方式。
+4. 禁止用 stdout/stderr 输出调试信息，统一使用日志。
+5. 提交遵循约定式提交，仅使用当前 `user.name`，不推送远端。
 
 ### 环境信息
 
-通过 skill /java-env 获取
+通过 skill `/java-env` 获取 JDK、mvnd/mvn 的路径与版本。
+
+### 环境变量
+
+`${AI_SPEC_ROOT}` 定义在 bash/zsh 环境变量中，可被读取：`echo ${AI_SPEC_ROOT}`
 
 ### 交互规则
+
+必须遵循 `interaction.rules.md` 中描述的规则。
+
+授权读取：${AI_SPEC_ROOT}/rules/interaction.rules.md
+
+项目补充：
 
 1. 所有交互均使用简体中文
 2. 处于 AI Coding Plan 包月模式下，不需要担心 Token，专注于高效而完整地工作
 3. 持续使用 skill /memrec 记忆
 4. 每次沟通产出文件后，均执行 git 提交
 5. git 仅以当前 `user.name` 提交，不推送到远端
-6. git 提交均遵循约定式提交规范（Conventional Commits）执行
-7. 编排计划或设计时，如过长(>3000行)，拆分为多份文档
-8. 重要内容(plan、design等)，随时记录到 MEMORY.md 和 memrec
-9. 版本管理忽略 MEMORY.md，写入 .gitignore，不提交到 Git
+6. 编排计划或设计时，如过长(>3000行)，拆分为多份文档
+7. 重要内容(plan、design等)，随时记录到 MEMORY.md 和 memrec
+8. 版本管理忽略 MEMORY.md，写入 .gitignore，不提交到 Git
 
 ### 编码规范
 
-授权读取：/disk2/helly_data/code/markdown/self-ai-spec/lang-spec/spec.java.md
+授权读取：${AI_SPEC_ROOT}/lang-spec/spec.java.md 授权读取：${AI_SPEC_ROOT}/lang-spec/review.java.md
 
-Read /disk2/helly_data/code/markdown/self-ai-spec/lang-spec/spec.java.md
+### 构建与验证
 
-### 构建工具
+授权读取：${AI_SPEC_ROOT}/lang-spec/ci.java.md
 
-授权读取：/disk2/helly_data/code/markdown/self-ai-spec/lang-spec/ci.java.md
+本机 Java 工具链（SpotBugs、PMD、Arthas、async-profiler、jitwatch、堆转储解析等）的路径与用途见 skill `/java-env`，模板不重复维护机器事实。
 
-Read /disk2/helly_data/code/markdown/self-ai-spec/lang-spec/ci.java.md
+### MR-JAR（多 JDK 支持）
+
+需要同时满足「JDK8 基线」与「新 JDK 专属 API」（典型：`sun.misc.Unsafe` → `MemorySegment`）时，用 multi-release jar，而不是抬高基线或维护多套构建产物。这套结构对「低版本基线 + 高版本可选实现」普遍适用，不限于 Unsafe。
+
+#### 目录与产物
+
+| 源码目录 | 内容 | 编译产物 |
+|----------|------|----------|
+| `src/main/java` | 与 JDK 版本无关的代码 | jar 根目录 |
+| `src/main/java{N}` | JDK N 专用实现（本项目 N=25，FFM 后端） | `META-INF/versions/{N}/` |
+| `src/test/java{N}` | 版本化实现的基准与集成测试 | 测试输出目录 |
+
+MR-JAR 没有 `versions/8`：JDK8 到 N-1 运行的就是根目录类。因此 JDK8 专用源码必须编进根目录，不能指望放进某个版本子目录。
+
+#### 构建接线
+
+- 版本化源码用独立的 `maven-compiler-plugin` execution：`release={N}`、`compileSourceRoots` 覆盖为版本目录、`outputDirectory` 指向 `META-INF/versions/{N}`，并绑定 `process-classes`（确保基础类已就绪）。
+- 该 execution 放进按 JDK 区间激活的 profile（`<jdk>[25,)</jdk>`），低版本 JDK 构建自动跳过。
+- `maven-jar-plugin` 写入 `Multi-Release: true`，并校验 `source` jar 未遗漏版本目录源码。
+- 依赖版本不得按 profile 切换：同一 jar 的 POM 只能声明一个版本，profile 只影响构建机，发布物无法表达差异。
+
+#### 硬约束
+
+1. 基础类不能引用 JDK9+ API；否则 JDK8 运行期会 `NoSuchMethodError`。以 JDK8 clean 构建与运行验证为准。
+2. 版本化类只在**从 jar 加载**时生效。跑 `target/classes` 的单元测试永远测基础版；必须另建验证：直接对成品 jar 起独立 JVM 跑探针（本项目用 `AllocatorFactory` 策略名探针）。
+3. 版本化类与基础类必须同名同签名；版本化实现只依赖基础公共 API。
+4. 后端选择只保留一个开关，启动日志打印实际后端；访问层与桥接层必须读同一开关。
+5. 高版本 JDK 的限制要写进文档与代码注释（如 restricted method 与 `--enable-native-access`）。
+
+#### 验收清单
+
+- JDK8 `clean test` 全绿；高版本 JDK `clean package` 全绿。
+- 成品 jar 校验：根目录含基础实现、`versions/{N}` 含版本化实现、manifest 含 `Multi-Release: true`。
+- 同一 jar 在基线与高版本 JDK 上运行探针，各自报告预期后端且功能自检通过。
+- 构建 POM 中不存在按 profile 切换的 compile 依赖版本。
+- `source` jar 可追溯到全部源码（含 `java{N}` 目录）。
 
 ### 项目特定规范
 

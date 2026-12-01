@@ -7,7 +7,25 @@
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.0.0/)，
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
-## [Unreleased]
+## [1.3.0] - 2026-12-01
+
+### 性能
+
+- 写入：新增 `ByteBufferWriter` 替代逐字节缓冲写入；共享字符串表改用 `HashMap` 并去掉
+  `synchronized` / `ConcurrentHashMap` 同步开销（写入路径为单线程）
+- 读取：`readRows` 分页改为按 sheet 维护游标续读，顺序分页不再每页从头重扫整表
+- 读取：分页读取按行头列数精确预分配行数组，减少扩容与数据拷贝
+
+### 修复
+
+- 日期单元格序列号原点修正为 1899-12-30，并补偿 Excel 虚构的 1900-02-29
+  （例如 2024-01-01 序列号为 45292）
+- 新增 `RecordStreamReader` 统一记录读取：按记录长度读满、无进展检测、单记录 16 MiB 硬上限；
+  SST、workbook、sheet、模板读取统一收敛到该实现
+- `XlsbWriter.close()` 改为 try/finally 并聚合 suppressed 异常，写出失败时删除半成品文件
+- 记录大小与行/列索引对齐 Excel 硬上限；`rangeBuffer` 超过 1 MiB 时回落；`readRows` 结束行计算防溢出
+- 默认 ZIP 压缩级别由 1 调整为 6（体积与速度均衡）
+- 新增日期序列号、5000 字符共享字符串、超长记录、行列超限、close 失败路径测试
 
 ### 变更
 
@@ -20,6 +38,8 @@
     因此选择器必须用类替换而非版本化资源
   - `sources.jar` 同步改为 MR 布局（覆盖层源码位于 `META-INF/versions/25`）
   - 发布构建需 JDK 25+；用 JDK 8 构建仍可用，但不含覆盖层
+- 文档：强调单线程模型与性能口径；压缩级别说明同步为默认 6
+- 版本：1.3.0 正式发布
 
 ## [1.2.0] - 2026-11-09
 
