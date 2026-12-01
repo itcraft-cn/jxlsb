@@ -222,7 +222,7 @@ public final class SheetWriter {
     
     /**
      * 写入单元格记录（指定styleIndex）
-     * 当styleIndex >= 0时使用指定值，否则根据data格式计算
+     * 当styleIndex &gt;= 0时使用指定值，否则根据data格式计算
      */
     private void writeCellWithStyle(Biff12Writer w, int row, int col, CellData data, int styleIndex) 
             throws IOException {

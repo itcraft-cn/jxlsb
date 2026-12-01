@@ -178,7 +178,7 @@ public final class SheetReader implements AutoCloseable {
     /**
      * 从当前游标位置读取 [startRow, endRow) 范围内的行。
      *
-     * <p>读取到第一个 row >= endRow 的行头时暂停，该行头不会被消费，
+     * <p>读取到第一个 row &gt;= endRow 的行头时暂停，该行头不会被消费，
      * 因此下一次调用可以从同一位置继续。返回 endRow 表示已暂停，
      * 返回 -1 表示 sheet 已结束。
      *
